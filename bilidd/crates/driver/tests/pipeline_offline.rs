@@ -1029,7 +1029,6 @@ async fn real_ffmpeg_merge_wiring_end_to_end() {
 
     let mut config = DriverConfig::with_data_dir(temp.path().join("data"));
     config.engine = EngineConfig::for_test();
-    config.ffmpeg_path = Some(ffmpeg.clone());
     let api = FakeApi::new(
         vec![sample_view("真实合并", CID)],
         vec![sample_playurl(video_url, audio_url)],
@@ -1037,9 +1036,9 @@ async fn real_ffmpeg_merge_wiring_end_to_end() {
     let transport = FakeTransport::new(vec![(video_url, video), (audio_url, audio)]);
     let sizes = transport.sizes();
     let probe: Arc<dyn ProbeStrategy> = Arc::new(SizedProbe { sizes });
+    // 本机 ffmpeg 来自系统 PATH：空安装目录（测试二进制旁无 bundle/）→ locate 回退 PATH。
     let muxer: Arc<dyn MuxStrategy> = Arc::new(FfmpegMuxer::new(
         FFmpegSelection::default(),
-        Some(ffmpeg),
         ConflictResolution::AutoRename,
     ));
     let driver = Driver::with_parts(

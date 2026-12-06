@@ -15,7 +15,7 @@
 //! - tasks：list / clean / retry（单进程语义；跨进程 pause/resume/cancel 后置）；
 //! - config：show / set / path（默认配置落盘）。
 //!
-//! 全局选项（数据目录/代理/限速/vault/ffmpeg/on-conflict）经 crate::config::Settings
+//! 全局选项（数据目录/代理/限速/vault/on-conflict）经 crate::config::Settings
 //! 合并后落到 driver 配置，本模块不直接构造 net/engine 类型。
 
 use std::io::{IsTerminal, Write};

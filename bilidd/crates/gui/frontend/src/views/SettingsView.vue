@@ -51,15 +51,6 @@ function commitProxyUrl(): void {
   if (url) void setConfig("proxy", url);
 }
 
-const ffmpegDraft = ref("");
-watch(() => configState.rows.ffmpeg_path?.value, (v) => {
-  ffmpegDraft.value = typeof v === "string" ? v : "";
-}, { immediate: true });
-function commitFfmpeg(): void {
-  const path = ffmpegDraft.value.trim();
-  void setConfig("ffmpeg_path", path || null);
-}
-
 const qnModel = computed<string>({
   get: () => {
     const v = configState.rows.qn?.value;
@@ -313,28 +304,6 @@ async function changeDir(): Promise<void> {
             <template #icon><Icon name="qr" :size="14" /></template>
             登录
           </NButton>
-        </div>
-      </div>
-    </div>
-
-    <!-- 工具 -->
-    <div class="card s-group">
-      <h2 class="s-group-title"><Icon name="drive" :size="14" />工具</h2>
-      <div class="s-row">
-        <div class="s-info">
-          <div class="s-title">ffmpeg 路径</div>
-          <code class="s-path">{{ configState.rows.ffmpeg_path?.display ?? "自动探测" }}</code>
-        </div>
-        <div class="s-control s-control-row">
-          <NInput
-            v-model:value="ffmpegDraft"
-            size="small"
-            placeholder="C:\ffmpeg\bin\ffmpeg.exe"
-            class="s-input"
-            aria-label="ffmpeg 自定义路径"
-            @change="commitFfmpeg"
-          />
-          <NButton size="small" quaternary :disabled="configState.rows.ffmpeg_path?.source !== 'file'" @click="setConfig('ffmpeg_path', null)">恢复自动</NButton>
         </div>
       </div>
     </div>

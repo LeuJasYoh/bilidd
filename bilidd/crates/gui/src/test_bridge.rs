@@ -314,7 +314,7 @@ mod tests {
         let value = test_data_inner(&state).unwrap();
         assert_eq!(value["fixture"], false);
         assert_eq!(value["in_progress"].as_array().unwrap().len(), 1);
-        assert_eq!(value["config"].as_array().unwrap().len(), 9);
+        assert_eq!(value["config"].as_array().unwrap().len(), 8);
         assert!(value["startup_error"].is_null());
     }
 

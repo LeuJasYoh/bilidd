@@ -4,7 +4,7 @@ use crate::dto::{ConfigPathView, ConfigRow, ConfigSetRequest};
 use crate::error::CmdResult;
 use crate::state::AppState;
 
-/// 生效配置（9 行，来源 file/default）。
+/// 生效配置（8 行，来源 file/default）。
 pub fn config_show(state: &AppState) -> CmdResult<Vec<ConfigRow>> {
     Ok(state.config.rows())
 }
@@ -33,7 +33,7 @@ mod tests {
     fn config_show_and_set_roundtrip() {
         let state = test_state(Arc::new(ScriptedBackend::default()));
         let rows = config_show(&state).unwrap();
-        assert_eq!(rows.len(), 9);
+        assert_eq!(rows.len(), 8);
         assert!(rows.iter().all(|row| row.source == "default"));
 
         let updated = config_set(

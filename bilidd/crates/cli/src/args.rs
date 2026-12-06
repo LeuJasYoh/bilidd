@@ -8,7 +8,6 @@
 //! - `--proxy`：代理三模式（none=直连 / system=跟随系统与环境 / 手动 URL）；
 //! - `--limit-rate`：下载限速（字节/秒，0=不限）；
 //! - `--vault`：凭证后端（file=本地加密文件 / keyring=系统密钥库）；
-//! - `--ffmpeg`：自定义 ffmpeg 可执行文件（启动即校验存在）；
 //! - `--on-conflict`：交付重名策略（rename=保留两者 / overwrite=覆盖）；
 //! - `--json`：机器可读输出（get/list/list-resolve/tasks 支持）；
 //! - `--quiet`：抑制进度条/spinner（保留最终结果行）。
@@ -51,10 +50,6 @@ pub struct Cli {
     /// 凭证后端：file（本地加密文件，默认）/ keyring（系统密钥库）
     #[arg(long, global = true, value_enum, value_name = "BACKEND")]
     pub vault: Option<VaultChoice>,
-
-    /// 自定义 ffmpeg 可执行文件路径（启动即校验文件存在；缺省按 bundled -> PATH 自动探测）
-    #[arg(long, global = true, value_name = "PATH")]
-    pub ffmpeg: Option<PathBuf>,
 
     /// 交付重名策略：rename（保留两者，新文件自动加 (n)，默认）/ overwrite（覆盖）
     #[arg(long = "on-conflict", global = true, value_enum, value_name = "MODE")]
@@ -554,8 +549,6 @@ pub struct GlobalOptions {
     pub limit_rate: Option<f64>,
     /// 凭证后端（None = 不显式指定）。
     pub vault: Option<VaultChoice>,
-    /// 自定义 ffmpeg 路径（None = 不显式指定）。
-    pub ffmpeg: Option<PathBuf>,
     /// 交付重名策略（None = 不显式指定）。
     pub on_conflict: Option<OnConflictChoice>,
     /// JSON 输出。
@@ -621,7 +614,6 @@ mod tests {
         assert_eq!(cli.proxy, None);
         assert_eq!(cli.limit_rate, None);
         assert_eq!(cli.vault, None);
-        assert_eq!(cli.ffmpeg, None);
         assert_eq!(cli.on_conflict, None);
         assert!(!cli.json);
         assert!(!cli.quiet);
@@ -708,13 +700,10 @@ mod tests {
             "list",
             "--vault",
             "file",
-            "--ffmpeg",
-            "C:/ffmpeg.exe",
             "--json",
             "--quiet",
         ]);
         assert_eq!(cli.vault, Some(VaultChoice::File));
-        assert_eq!(cli.ffmpeg, Some(PathBuf::from("C:/ffmpeg.exe")));
         assert!(cli.json);
         assert!(cli.quiet);
     }

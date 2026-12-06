@@ -1,7 +1,7 @@
 //! 配置服务：data-dir/config.json 的读写 + 默认值合并 + DriverConfig 组装。
 //!
 //! 键集合与 CLI 配置一致（非敏感项，D5）：proxy / limit_rate / qn / codec / audio /
-//! output_dir / ffmpeg_path / vault / on_conflict。
+//! output_dir / vault / on_conflict。
 //!
 //! 语义：
 //! - config_show 的每一行给「生效值 + 来源」（file 或 default）；
@@ -22,17 +22,19 @@ use crate::error::{CmdResult, CommandError};
 pub const CONFIG_FILE_NAME: &str = "config.json";
 
 /// 配置项（config_show 顺序即此表）。
-pub const CONFIG_KEYS: [&str; 9] = [
+pub const CONFIG_KEYS: [&str; 8] = [
     "proxy",
     "limit_rate",
     "qn",
     "codec",
     "audio",
     "output_dir",
-    "ffmpeg_path",
     "vault",
     "on_conflict",
 ];
+
+/// 已废弃的遗留键：旧配置里可能残留，静默忽略（不告警、不报错）。
+const LEGACY_KEYS: [&str; 1] = ["ffmpeg_path"];
 
 /// 配置服务（ConfigStore 句柄 Clone 共享状态；路径在数据根下）。
 pub struct ConfigService {
@@ -56,6 +58,10 @@ impl ConfigService {
         };
         // 打开即校验一遍：未知键/非法值只告警不失败（与 CLI 一致）。
         for (key, value) in service.store.snapshot() {
+            // 遗留键（如已删除的 ffmpeg_path）静默忽略：升级后旧配置不该刷警告。
+            if LEGACY_KEYS.contains(&key.as_str()) {
+                continue;
+            }
             if !CONFIG_KEYS.contains(&key.as_str()) {
                 service
                     .warnings
@@ -92,7 +98,7 @@ impl ConfigService {
         validate_value(key, &raw).ok()
     }
 
-    /// config_show：9 行配置（生效值 + 来源）。
+    /// config_show：8 行配置（生效值 + 来源）。
     pub fn rows(&self) -> Vec<ConfigRow> {
         CONFIG_KEYS
             .iter()
@@ -179,12 +185,6 @@ impl ConfigService {
         {
             config = config.with_output_dir(dir);
         }
-        if let Some(path) = self
-            .effective("ffmpeg_path")
-            .and_then(|value| value.as_str().map(str::to_owned))
-        {
-            config = config.with_ffmpeg_path(path);
-        }
         if let Some(vault) = self
             .effective("vault")
             .and_then(|value| value.as_str().map(str::to_owned))
@@ -259,7 +259,6 @@ fn default_value(key: &str, data_dir: &Path) -> Value {
         "codec" => json!("auto"),
         "audio" => json!("auto"),
         "output_dir" => json!(data_dir.join("downloads").display().to_string()),
-        "ffmpeg_path" => Value::Null,
         "vault" => json!("file"),
         "on_conflict" => json!("rename"),
         _ => Value::Null,
@@ -299,10 +298,6 @@ fn display_value(key: &str, value: &Value) -> String {
         "output_dir" => match value.as_str() {
             Some(path) => path.to_owned(),
             None => format::UNKNOWN.to_owned(),
-        },
-        "ffmpeg_path" => match value.as_str() {
-            Some(path) => path.to_owned(),
-            None => "自动探测（bundled → 系统 PATH）".to_owned(),
         },
         "vault" => match value.as_str() {
             Some("keyring") => "keyring（系统密钥库）".to_owned(),
@@ -399,19 +394,6 @@ fn validate_value(key: &str, value: &Value) -> Result<Value, String> {
                 .trim();
             if raw.is_empty() {
                 return Err("输出目录不能为空".to_owned());
-            }
-            Ok(json!(raw))
-        }
-        "ffmpeg_path" => {
-            let raw = value
-                .as_str()
-                .ok_or_else(|| "ffmpeg_path 应为字符串".to_owned())?
-                .trim();
-            if raw.is_empty() {
-                return Err("ffmpeg 路径不能为空".to_owned());
-            }
-            if !Path::new(raw).is_file() {
-                return Err(format!("ffmpeg 路径不存在或不是文件: {raw}"));
             }
             Ok(json!(raw))
         }
@@ -555,10 +537,6 @@ mod tests {
         assert!(service.set("vault", &json!("bogus")).is_err());
         assert!(service.set("on_conflict", &json!("bogus")).is_err());
         assert!(service.set("output_dir", &json!("")).is_err());
-        // ffmpeg 路径必须真实存在。
-        assert!(service
-            .set("ffmpeg_path", &json!("D:/definitely/missing/ffmpeg.exe"))
-            .is_err());
     }
 
     #[test]
@@ -593,17 +571,12 @@ mod tests {
     fn driver_config_applies_configured_values() {
         let dir = tempfile::tempdir().unwrap();
         let service = ConfigService::open(dir.path()).unwrap();
-        let ffmpeg = dir.path().join("ffmpeg.exe");
-        std::fs::write(&ffmpeg, b"fake").unwrap();
         service.set("qn", &json!(120)).unwrap();
         service.set("codec", &json!("av1")).unwrap();
         service.set("audio", &json!("hires")).unwrap();
         service.set("limit_rate", &json!("1M")).unwrap();
         service.set("proxy", &json!("system")).unwrap();
         service.set("output_dir", &json!("D:/out")).unwrap();
-        service
-            .set("ffmpeg_path", &json!(ffmpeg.display().to_string()))
-            .unwrap();
         service.set("vault", &json!("keyring")).unwrap();
         service.set("on_conflict", &json!("overwrite")).unwrap();
 
@@ -617,7 +590,6 @@ mod tests {
         assert_eq!(config.engine.rate_bps, 1024.0 * 1024.0);
         assert_eq!(config.proxy, ProxyMode::System);
         assert_eq!(config.output_dir, PathBuf::from("D:/out"));
-        assert_eq!(config.ffmpeg_path, Some(ffmpeg));
         assert_eq!(config.vault_backend, VaultBackend::Keyring);
         assert_eq!(config.conflict, ConflictResolution::Overwrite);
     }
@@ -664,6 +636,30 @@ mod tests {
         );
     }
 
+    /// 升级兼容：旧配置残留的 ffmpeg_path 必须静默忽略（不警告、不报错）。
+    #[test]
+    fn open_silently_ignores_legacy_ffmpeg_path_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(CONFIG_FILE_NAME),
+            br#"{"ffmpeg_path":"D:/gone/ffmpeg.exe","qn":80}"#,
+        )
+        .unwrap();
+        let service = ConfigService::open(dir.path()).unwrap();
+        assert!(
+            service.warnings().is_empty(),
+            "遗留键不应产生警告: {:?}",
+            service.warnings()
+        );
+        // 其余键照常生效；遗留键不进入展示行。
+        let rows = service.rows();
+        assert_eq!(rows.iter().find(|r| r.key == "qn").unwrap().source, "file");
+        assert!(rows.iter().all(|r| r.key != "ffmpeg_path"));
+        // 遗留键不影响 driver 构建（ffmpeg 定位保持默认，运行时取 exe 同目录）。
+        let config = service.driver_config();
+        assert!(config.ffmpeg.install_root.as_os_str().is_empty());
+    }
+
     #[test]
     fn config_path_is_under_data_dir() {
         let (dir, service) = service();
@@ -693,9 +689,5 @@ mod tests {
         assert_eq!(display_value("limit_rate", &json!(2048.0)), "2.0 KiB/s");
         assert_eq!(display_value("limit_rate", &json!(1.5)), "1.5 B/s");
         assert_eq!(display_value("qn", &Value::Null), "自动（最高可用）");
-        assert_eq!(
-            display_value("ffmpeg_path", &Value::Null),
-            "自动探测（bundled → 系统 PATH）"
-        );
     }
 }

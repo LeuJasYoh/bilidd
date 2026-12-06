@@ -46,10 +46,8 @@ pub struct DriverConfig {
     pub probe_min_size: u64,
     /// 重新取流上限（不含首次；0 = 不重解析，遇 ReResolve 直接失败）。
     pub max_re_resolve: u32,
-    /// ffmpeg 三级定位参数（bundled → 系统 PATH → 自定义）。
+    /// ffmpeg 定位参数（永远优先安装目录捆绑；空 = exe 同目录）。
     pub ffmpeg: FFmpegSelection,
-    /// 显式 ffmpeg 路径（Some 时优先；测试/自定义安装用）。
-    pub ffmpeg_path: Option<PathBuf>,
     /// 交付重名策略。
     pub conflict: ConflictResolution,
     /// 凭证后端。
@@ -79,7 +77,6 @@ impl DriverConfig {
             probe_min_size: net::probe::DEFAULT_MIN_FILE_SIZE,
             max_re_resolve: DEFAULT_MAX_RE_RESOLVE,
             ffmpeg: FFmpegSelection::default(),
-            ffmpeg_path: None,
             conflict: ConflictResolution::default(),
             vault_backend: VaultBackend::default(),
             proxy: ProxyMode::default(),
@@ -114,12 +111,6 @@ impl DriverConfig {
     /// 覆盖凭证后端（CLI --vault：file/keyring）。
     pub fn with_vault_backend(mut self, backend: VaultBackend) -> Self {
         self.vault_backend = backend;
-        self
-    }
-
-    /// 覆盖显式 ffmpeg 路径（CLI --ffmpeg/配置文件；存在性由调用方提前校验）。
-    pub fn with_ffmpeg_path(mut self, path: impl Into<PathBuf>) -> Self {
-        self.ffmpeg_path = Some(path.into());
         self
     }
 
@@ -200,24 +191,18 @@ mod tests {
         assert_eq!(config.engine.rate_bps, 0.0);
     }
 
-    /// CLI 暴露的三个现成开关：vault/ffmpeg/on-conflict 落到配置字段。
+    /// CLI 暴露的现成开关：vault/on-conflict 落到配置字段。
     #[test]
-    fn cli_builders_set_vault_ffmpeg_and_conflict() {
+    fn cli_builders_set_vault_and_conflict() {
         let config = DriverConfig::with_data_dir("x")
             .with_vault_backend(VaultBackend::Keyring)
-            .with_ffmpeg_path("C:/tools/ffmpeg.exe")
             .with_conflict(ConflictResolution::Overwrite);
         assert_eq!(config.vault_backend, VaultBackend::Keyring);
-        assert_eq!(
-            config.ffmpeg_path,
-            Some(PathBuf::from("C:/tools/ffmpeg.exe"))
-        );
         assert_eq!(config.conflict, ConflictResolution::Overwrite);
-        // 不显式指定 ffmpeg 时保持自动探测（三级定位）。
-        assert_eq!(
-            DriverConfig::with_data_dir("x").ffmpeg_path,
-            None,
-            "默认应为自动探测"
+        // ffmpeg 无来源选择面：默认空安装目录 → 运行时取 exe 同目录（永远自带）。
+        assert!(
+            config.ffmpeg.install_root.as_os_str().is_empty(),
+            "默认安装目录应为空（运行时自动取 exe 同目录）"
         );
     }
 

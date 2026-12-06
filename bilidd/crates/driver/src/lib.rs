@@ -155,11 +155,8 @@ impl Driver<HttpApi> {
             cdn_config,
             config.probe_min_size,
         ));
-        let muxer: Arc<dyn MuxStrategy> = Arc::new(FfmpegMuxer::new(
-            config.ffmpeg.clone(),
-            config.ffmpeg_path.clone(),
-            config.conflict,
-        ));
+        let muxer: Arc<dyn MuxStrategy> =
+            Arc::new(FfmpegMuxer::new(config.ffmpeg.clone(), config.conflict));
         let session_http: Arc<dyn SessionHttp> = Arc::new(NetSessionHttp::new(http.clone()));
         let mut driver = Self::with_parts(
             config,

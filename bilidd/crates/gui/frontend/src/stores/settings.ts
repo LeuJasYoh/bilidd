@@ -10,7 +10,7 @@ import { pushToast } from "./toast";
 
 /** 后端配置键集合（gui/src/config.rs CONFIG_KEYS，顺序即展示顺序）。 */
 export const CONFIG_KEYS = [
-  "proxy", "limit_rate", "qn", "codec", "audio", "output_dir", "ffmpeg_path", "vault", "on_conflict",
+  "proxy", "limit_rate", "qn", "codec", "audio", "output_dir", "vault", "on_conflict",
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 

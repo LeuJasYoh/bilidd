@@ -5,7 +5,7 @@
 //!
 //! ## 模块划分（核心纯函数化，IO 留在边缘）
 //!
-//! - locate：ffmpeg 三级定位（bundled → 系统 PATH → 自定义），决策核心是纯函数；
+//! - locate：ffmpeg 定位（永远优先安装目录捆绑，缺失回退系统 PATH），决策核心是纯函数；
 //! - argv：argv 构造（纯函数 + 参考向量测试）；
 //! - container：codec 集合 → 兼容容器（mp4/webm/mkv）决策（纯函数）；
 //! - progress：-progress 进度解析与百分比计算（纯函数）；
@@ -41,7 +41,7 @@ pub mod runner;
 pub use argv::{filename_argument, merge_args, remux_args, MergeArgsOptions};
 pub use container::{get_compatible_ext, merge_ext};
 pub use errors::{exit_error, map_stderr, spawn_error, watchdog_error};
-pub use locate::{locate, FFmpegSelection, FFmpegSource, ResolvedFFmpeg};
+pub use locate::{locate, FFmpegSelection};
 pub use merge::{
     deliver_rename, merge_video_audio, plan_merge, plan_remux, remux_audio, ConflictResolution,
     MergeJob, MergeOptions, MergePlan, RemuxJob,

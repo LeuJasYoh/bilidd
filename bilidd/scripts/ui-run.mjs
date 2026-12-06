@@ -20,7 +20,7 @@
 // expect 是点分路径 → 期望值（支持 $exists/$notExists/$notEmpty/$min/$max/$contains/$equals）。
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSync, symlinkSync } from 'node:fs';
 import { dirname, join, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebDriverClient, waitUntil } from './lib/webdriver.mjs';
@@ -110,6 +110,13 @@ const knownFailure = (knownFailures.failures || []).find(
 );
 
 copyFileSync(options.exe, exeCopy);
+// ffmpeg 永远自带（D7）：隔离 exe 副本旁必须也能见到 bundle/，否则定位落空。
+// 用 junction 指向源 bundle（共享版构建数百 MB，不真拷）；源无 bundle 时跳过（开发期 PATH 回退）。
+const srcBundle = join(dirname(options.exe), 'bundle');
+const dstBundle = join(appDir, 'bundle');
+if (existsSync(srcBundle) && !existsSync(dstBundle)) {
+  symlinkSync(srcBundle, dstBundle, 'junction');
+}
 
 // ---------- 启动应用 ----------
 const appArgs = ['--test', '--data-dir', dataDir];

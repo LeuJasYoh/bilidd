@@ -2,7 +2,7 @@
 
 > 三份考察综合：[BiliDesk 交互](research/bilidesk-交互考察.md)（产品形态，GPL 只借交互）、[Argus 工程](research/argus-工程考察.md)（AGPL 只借做法不拷代码）、[modern-web-guidance](research/web-guidance-考察.md)（Web 规范，前端实现前必查）。
 > 内核 driver 已稳定（M3，906 测试）。GUI 只做「事件订阅 + 命令调用」。**业务语义（格式/排序/进度/状态）在 Rust ui-logic；交互状态与 CSS 在前端**（R8）。
-> 用户决定：CLI 顺手产物不多管；发行打包不急；ffmpeg 必须可内置（安装可选自带）；现在着手 GUI。框架 **Tauri 2**。
+> 用户决定：CLI 顺手产物不多管；发行打包不急；**ffmpeg 永远自带**（2026-12-06 改判：防版本冲突，无安装选项/无设置项/无显示项）；现在着手 GUI。框架 **Tauri 2**。
 
 ## 0. Lead 决策（D1–D8，已拍板）
 - **D1** ui-logic 只依赖 contract(+serde)，不依赖 driver/store/tauri；StoredTask→DTO 映射在 GUI 后端；cargo metadata 白名单脚本锁依赖。
@@ -11,7 +11,7 @@
 - **D4** 自绘标题栏（decorations:false，产品观感）；**显式任务**：data-tauri-drag-region 拖动区、caption 按钮 46×32、双击最大化、边缘缩放、Win11 snap layouts（WM_NCHITTEST→HTMAXBUTTON 或 tauri-plugin-snap-layout/frame 插件），G5 前补测；插件兜底不行则回退原生装饰。
 - **D5** 设计令牌单一源 resources/theme.json + motion.json → **构建期生成 CSS 变量 + TS**（scripts/gen-theme.mjs，--check 防漂移）；Rust 不解析主题；主题切换 data-theme + color-scheme。
 - **D6** 窗口默认 1000×700、最小 640×480（实测定稿）；CI 1024×768 + 125/150% 缩放检查。
-- **D7** ffmpeg 安装选项（P3）：交互式 PATH 未找到→默认勾选；静默默认勾选（/NOFFMPEG 关）；升级保留上次选择；写 $INSTDIR\ffmpeg.bundled 标记；卸载清理；LGPL 许可+notices。
+- **D7** ffmpeg 永远自带（2026-12-06 用户改判，取代原安装选项方案）：安装目录 `bundle/ffmpeg.exe` 随包释放；mux 定位 bundled 优先、缺失回退系统 PATH 仅开发期便利；**无安装复选框、无设置项、无状态显示**；LGPL 许可+notices 随 P3。
 - **D8** 首版仅 zh-CN，键/命名空间/复数结构按 Argus 预留；先建 scripts/i18n-check.mjs。
 
 ## 1. 架构与目录
@@ -60,7 +60,7 @@ bilidd/scripts/                # gen-theme/i18n-check/ui-run/compare-shots/verif
 - **下载页**：链接输入（单/多/列表自动识别 classify_list；**Enter 解析 IME 安全** isComposing||keyCode===229，Web#5）→解析预览（标题/UP/时长/分P/真实档位单选卡/音轨自动最高/目录卡含完整路径+更改+打开+预计文件名）→**入队**。列表链接→清单预览表（支持/不支持计数+逐条勾选+总大小）→批量选项（并发/命名模板实时预览/分层/跳过已完成）→**原生 <dialog> 确认**。默认档规则：当前 qn→不高于它的最高→最高（BiliDesk）。
 - **任务页**：任务表（ui-logic TaskRow+列/筛选/排序）；**排序 th>button+单列 aria-sort，moveBefore 现有 tr 禁 innerHTML 重建**（Web#3）；**冻结行序**：指针在表/菜单或对话框开→holdOrderOnHover，新行插前驱后（D2/R2）；总进度+行内 **原生 <progress>**；完成/失败 **单例 role=status polite+debounce**，表格不加 aria-live，progress 事件 rAF 合并 patch（Web#4）；阶段文案 准备中/下载中/正在合成音视频/正在写入文件（BiliDesk）；操作 暂停/恢复/取消/重试/打开文件/打开目录；1/2-3/>3 任务汇总文案；**300ms 节流、进度更新不重播动画、破坏性二次确认**（BiliDesk）；**补齐 BiliDesk 没有的**：失败原因/重试/暂停恢复/队列并发控制。批量任务显示聚合进度+展开逐项。
 - **登录页**：定尺寸 QR 卡（240×240 固定白卡，**深色下强制浅色** Web#7）+三态遮罩（待扫/已扫待确认/过期→点击刷新）+2s 轮询；Cookie 粘贴兜底（等价路径）；账号胶囊常驻（uname/mid/大会员）；不做密码代填。登录不阻塞其它页。
-- **设置页**：15–20 行分组卡（>30 行再加索引搜索）；输出目录（打开/更改/恢复默认+「只影响以后下载、不搬已下载文件」）/限速/代理三模式/命名模板实时预览/并发/on-conflict/凭证后端 file|keyring/**ffmpeg 来源状态**（bundled/PATH/自定义/缺失+指引）/主题三态/动画三态。config_show/set 落盘。
+- **设置页**：15–20 行分组卡（>30 行再加索引搜索）；输出目录（打开/更改/恢复默认+「只影响以后下载、不搬已下载文件」）/限速/代理三模式/命名模板实时预览/并发/on-conflict/凭证后端 file|keyring/主题三态/动画三态。**ffmpeg 无任何设置/显示项**（D7 永远自带）。config_show/set 落盘。
 - 明确不做（首版）：播放/弹幕/直播/首页推荐/评论/内置浏览器/多窗口/tray/全局热键/剪贴板监控/自动更新/弹幕字幕封面NFO；不照搬 BiliDesk「右键作唯一下载入口」「终止即删半成品」「55 行设置」「零虚拟化卡片墙」。
 
 ## 5. 设计令牌（resources/theme.json + motion.json，构建期生成）
@@ -88,9 +88,10 @@ bilidd/scripts/                # gen-theme/i18n-check/ui-run/compare-shots/verif
 - 最小落地（G5 前）：ui-run+3 步骤文件（tasks-page/download-page/settings-login）、compare-shots+PNG 解码、test bridge+--test/--data-dir/--fixture+隔离+前台监视、gen-theme --check/i18n-check/verify、about 必填+known-failures、可选 axe-core。
 - 像素验收固定 WebView2 runtime（Tauri fixedRuntime，Web#9）；首版不做帧录制（需要时 CDP screencast/WAAPI 暂停）。
 
-## 8. ffmpeg 内置（P3 需求，现在记录；GUI 设置页先做状态/路径）
-- mux 三级定位 bundled→PATH→自定义已支持。GUI 设置页显示 ffmpeg 来源状态+缺失指引+路径选择。
-- 安装器（NSIS，**取 Tauri 上游 MIT/Apache 模板自写，不抄 Argus AGPL NSIS**）：只加一个 ffmpeg 复选框页（D7：PATH 检测决定默认/静默默认勾选+/NOFFMPEG/升级保留/写 ffmpeg.bundled 标记/卸载清理/LGPL 许可+notices）。bundled 释放逻辑随 P3。
+## 8. ffmpeg 永远自带（D7，2026-12-06 定稿）
+- 定位链简化为 **bundled（exe 同目录 bundle/）→ 系统 PATH（仅开发期回退）**；自定义路径/来源选择全产品面移除（mux locate / driver config / cli --ffmpeg / gui config 键 / 前端设置行与状态栏项）。
+- 开发期：`target/debug/bundle/` 放完整 ffmpeg 构建（当前共享版整目录 ≈252MB，含 dll）；install_root 空时自动取 current_exe parent。
+- P3 打包：bundle/ 随 portable zip 与 NSIS 安装包释放（**取 Tauri 上游 MIT/Apache 模板自写，不抄 Argus AGPL NSIS**），**无 ffmpeg 复选框页**；包体控制改用静态 LGPL 构建或裁剪 dll（avfilter/avdevice 非 copy 合并必需）；卸载清理 bundle/。
 - 许可证：捆绑 ffmpeg 按构建 LGPL/GPL 附许可与（GPL）源码声明；P3 处理。
 
 ## 9. 实施计划（lead 设计+集成，子代理不相交作用域并行）

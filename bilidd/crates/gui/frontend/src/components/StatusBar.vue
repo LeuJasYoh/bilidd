@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// 底部状态栏：连接态/账号 · ffmpeg 来源 · 全局限速 · 运行任务数 + 主题切换。
-// 真 IPC：ffmpeg/限速读 config_show 生效值；运行数 = 后端 aggregate.running。
+// 底部状态栏：连接态/账号 · 全局限速 · 运行任务数 + 主题切换。
+// 真 IPC：限速读 config_show 生效值；运行数 = 后端 aggregate.running。
+// ffmpeg 永远自带（用户决策），状态栏不显示 ffmpeg 信息。
 // 浏览器预览：demo mock 后端同口径（夹具数据）。
 import { computed } from "vue";
 import Icon from "./Icon.vue";
@@ -11,11 +12,6 @@ import { configState } from "../stores/settings";
 import { activeCount } from "../stores/tasks";
 
 const limitText = computed(() => configState.rows.limit_rate?.display ?? "不限速");
-const ffmpegText = computed(() => {
-  const row = configState.rows.ffmpeg_path;
-  if (!row) return "自动探测";
-  return row.value == null ? "自动探测" : "自定义路径";
-});
 </script>
 
 <template>
@@ -26,8 +22,6 @@ const ffmpegText = computed(() => {
     </span>
     <span class="sb-sep" aria-hidden="true"></span>
     <span class="sb-item"><Icon name="user" :size="12" />{{ account.loggedIn ? account.uname : "未登录" }}</span>
-    <span class="sb-sep" aria-hidden="true"></span>
-    <span class="sb-item"><Icon name="drive" :size="12" />ffmpeg：{{ ffmpegText }}</span>
     <span class="sb-sep" aria-hidden="true"></span>
     <span class="sb-item"><Icon name="gauge" :size="12" />限速：{{ limitText }}</span>
     <span class="sb-spacer"></span>

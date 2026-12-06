@@ -1,8 +1,8 @@
 //! 默认配置落盘：<data-dir>/config.json（store::ConfigStore 原子写 + 优先级合并）。
 //!
 //! 优先级：**命令行显式 > 配置文件 > 内置默认**。配置文件只存非敏感项（D5）：
-//! proxy / limit_rate / qn / codec / audio / output_dir / ffmpeg_path / vault /
-//! on_conflict；凭证永远走 session 的加密保险库，这里不碰 SESSDATA。
+//! proxy / limit_rate / qn / codec / audio / output_dir / vault / on_conflict；
+//! 凭证永远走 session 的加密保险库，这里不碰 SESSDATA。
 //!
 //! 损坏容错：ConfigStore 打开时会把无法解析的文件备份为 config.json.corrupt 并从
 //! 空配置起步（下次 save 自愈）；本模块在打开前先探测一次，把警告交给调用方打印，
@@ -28,17 +28,19 @@ use crate::error::CliError;
 pub const CONFIG_FILE_NAME: &str = "config.json";
 
 /// 配置文件允许的键（config set/show 的顺序即此表）。
-pub const CONFIG_KEYS: [&str; 9] = [
+pub const CONFIG_KEYS: [&str; 8] = [
     "proxy",
     "limit_rate",
     "qn",
     "codec",
     "audio",
     "output_dir",
-    "ffmpeg_path",
     "vault",
     "on_conflict",
 ];
+
+/// 已废弃的遗留键：旧配置里可能残留，静默忽略（不告警、不报错）。
+const LEGACY_KEYS: [&str; 1] = ["ffmpeg_path"];
 
 /// 生效值来源（config show 标注优先级）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,8 +112,6 @@ pub struct FileConfig {
     pub audio: Option<AudioChoice>,
     /// 默认输出目录。
     pub output_dir: Option<PathBuf>,
-    /// 自定义 ffmpeg 路径。
-    pub ffmpeg_path: Option<PathBuf>,
     /// 凭证后端。
     pub vault: Option<VaultBackend>,
     /// 交付重名策略。
@@ -124,6 +124,10 @@ impl FileConfig {
         let mut config = FileConfig::default();
         let mut warnings = Vec::new();
         for (key, value) in map {
+            // 遗留键（如已删除的 ffmpeg_path）静默忽略：升级后旧配置不该刷警告。
+            if LEGACY_KEYS.contains(&key.as_str()) {
+                continue;
+            }
             if !CONFIG_KEYS.contains(&key.as_str()) {
                 warnings.push(format!("配置文件含未知键 {key}（已忽略）"));
                 continue;
@@ -187,13 +191,6 @@ impl FileConfig {
                 }
                 self.output_dir = Some(PathBuf::from(raw));
             }
-            "ffmpeg_path" => {
-                let raw = as_str(key, value)?.trim();
-                if raw.is_empty() {
-                    return Err("ffmpeg 路径不能为空".to_owned());
-                }
-                self.ffmpeg_path = Some(PathBuf::from(raw));
-            }
             "vault" => {
                 let raw = as_str(key, value)?;
                 self.vault =
@@ -255,8 +252,6 @@ pub struct Effective {
     pub audio: Sourced<AudioChoice>,
     /// 默认输出目录（None = <data-dir>/downloads）。
     pub output_dir: Sourced<Option<PathBuf>>,
-    /// 自定义 ffmpeg 路径（None = 自动探测）。
-    pub ffmpeg_path: Sourced<Option<PathBuf>>,
     /// 凭证后端。
     pub vault: Sourced<VaultBackend>,
     /// 交付重名策略。
@@ -272,7 +267,6 @@ pub fn merge(global: &GlobalOptions, file: &FileConfig) -> Effective {
         codec: pick(None, file.codec, CodecChoice::Auto),
         audio: pick(None, file.audio, AudioChoice::Auto),
         output_dir: pick_opt(None, file.output_dir.clone()),
-        ffmpeg_path: pick_opt(global.ffmpeg.clone(), file.ffmpeg_path.clone()),
         vault: pick(
             global.vault.map(VaultChoice::to_backend),
             file.vault,
@@ -325,9 +319,6 @@ impl Effective {
         config = config
             .with_vault_backend(self.vault.value)
             .with_conflict(self.on_conflict.value);
-        if let Some(path) = &self.ffmpeg_path.value {
-            config = config.with_ffmpeg_path(path);
-        }
         if let Some(dir) = self.output(output) {
             config = config.with_output_dir(dir);
         }
@@ -377,14 +368,6 @@ impl Effective {
                     None => default_output.display().to_string(),
                 },
                 self.output_dir.source,
-            ),
-            ShowRow::new(
-                "ffmpeg_path",
-                match &self.ffmpeg_path.value {
-                    Some(path) => path.display().to_string(),
-                    None => "自动探测（bundled -> 系统 PATH）".to_owned(),
-                },
-                self.ffmpeg_path.source,
             ),
             ShowRow::new(
                 "vault",
@@ -442,7 +425,7 @@ pub struct Settings {
     pub config_path: PathBuf,
     /// 合并后的生效配置。
     pub effective: Effective,
-    /// 加载警告（配置损坏/非法项/ffmpeg 失效等，调用方打印）。
+    /// 加载警告（配置损坏/非法项等，调用方打印）。
     pub warnings: Vec<String>,
     /// --json。
     pub json: bool,
@@ -454,8 +437,7 @@ impl Settings {
     /// 解析数据目录、加载配置文件、合并并校验（启动阶段唯一的配置入口）。
     ///
     /// - 配置损坏：备份 + 警告 + 回退默认（不崩）；
-    /// - `--ffmpeg` 显式值：文件不存在 → 参数错误（退出码 2）；
-    /// - 配置文件里的 ffmpeg 失效：警告并回退自动探测（不让过期配置锁死所有命令）。
+    /// - 遗留键（已删除的 ffmpeg_path）静默忽略（升级不刷警告）。
     pub fn resolve(global: &GlobalOptions) -> Result<Self, CliError> {
         let data_dir = global
             .data_dir
@@ -479,28 +461,7 @@ impl Settings {
         warnings.extend(parse_warnings);
         drop(store);
 
-        let mut effective = merge(global, &file);
-        if effective.ffmpeg_path.source == Source::Cli {
-            if let Some(path) = &effective.ffmpeg_path.value {
-                if !path.is_file() {
-                    return Err(CliError::Usage(format!(
-                        "--ffmpeg 指定的文件不存在或不是文件: {}",
-                        path.display()
-                    )));
-                }
-            }
-        }
-        if effective.ffmpeg_path.source == Source::File {
-            if let Some(path) = &effective.ffmpeg_path.value {
-                if !path.is_file() {
-                    warnings.push(format!(
-                        "配置文件中的 ffmpeg_path 不存在（{}），已回退自动探测",
-                        path.display()
-                    ));
-                    effective.ffmpeg_path = Sourced::new(None, Source::Default);
-                }
-            }
-        }
+        let effective = merge(global, &file);
 
         Ok(Self {
             data_dir,
@@ -603,16 +564,6 @@ pub fn parse_assignment(assignment: &str) -> Result<Assignment, String> {
             let path = PathBuf::from(raw);
             (json!(raw), path.display().to_string())
         }
-        "ffmpeg_path" => {
-            let path = PathBuf::from(raw);
-            if !path.is_file() {
-                return Err(format!(
-                    "ffmpeg 路径不存在或不是文件: {}（请先确认 ffmpeg 安装位置）",
-                    path.display()
-                ));
-            }
-            (json!(raw), path.display().to_string())
-        }
         "vault" => {
             let vault = parse_choice::<VaultChoice>(raw, "vault", "file/keyring")?;
             (json!(vault.name()), vault.name().to_owned())
@@ -713,7 +664,6 @@ mod tests {
             codec: Some(CodecChoice::Hevc),
             audio: Some(AudioChoice::Hires),
             output_dir: Some(PathBuf::from("D:/out")),
-            ffmpeg_path: Some(PathBuf::from("C:/ffmpeg.exe")),
             vault: Some(VaultBackend::File),
             on_conflict: Some(ConflictResolution::AutoRename),
         };
@@ -726,14 +676,13 @@ mod tests {
         assert_eq!(effective.vault.value, VaultBackend::Keyring);
         assert_eq!(effective.vault.source, Source::Cli);
         assert_eq!(effective.on_conflict.value, ConflictResolution::Overwrite);
-        // 只有配置文件给的（qn/codec/audio/output_dir/ffmpeg）。
+        // 只有配置文件给的（qn/codec/audio/output_dir）。
         assert_eq!(effective.qn.value, Some(80));
         assert_eq!(effective.qn.source, Source::File);
         assert_eq!(effective.codec.value, CodecChoice::Hevc);
         assert_eq!(effective.codec.source, Source::File);
         assert_eq!(effective.audio.value, AudioChoice::Hires);
         assert_eq!(effective.output_dir.value, Some(PathBuf::from("D:/out")));
-        assert_eq!(effective.ffmpeg_path.source, Source::File);
     }
 
     #[test]
@@ -747,7 +696,6 @@ mod tests {
         assert_eq!(effective.audio.value, AudioChoice::Auto);
         assert_eq!(effective.vault.value, VaultBackend::File);
         assert_eq!(effective.on_conflict.value, ConflictResolution::AutoRename);
-        assert_eq!(effective.ffmpeg_path.value, None);
         assert_eq!(effective.output_dir.value, None);
     }
 
@@ -788,7 +736,6 @@ mod tests {
             "codec": "hevc",
             "audio": "hires",
             "output_dir": "D:/out",
-            "ffmpeg_path": "C:/ffmpeg.exe",
             "vault": "keyring",
             "on_conflict": "overwrite",
         }))
@@ -801,7 +748,6 @@ mod tests {
         assert_eq!(config.codec, Some(CodecChoice::Hevc));
         assert_eq!(config.audio, Some(AudioChoice::Hires));
         assert_eq!(config.output_dir, Some(PathBuf::from("D:/out")));
-        assert_eq!(config.ffmpeg_path, Some(PathBuf::from("C:/ffmpeg.exe")));
         assert_eq!(config.vault, Some(VaultBackend::Keyring));
         assert_eq!(config.on_conflict, Some(ConflictResolution::Overwrite));
     }
@@ -868,19 +814,6 @@ mod tests {
         assert_eq!(a.value, json!("keyring"));
         let a = parse_assignment("on_conflict=overwrite").unwrap();
         assert_eq!(a.value, json!("overwrite"));
-    }
-
-    #[test]
-    fn parse_assignment_ffmpeg_requires_existing_file() {
-        let dir = TempDir::new("ffmpeg");
-        let missing = dir.path().join("nope.exe");
-        let err = parse_assignment(&format!("ffmpeg_path={}", missing.display())).unwrap_err();
-        assert!(err.contains("不存在"), "实际: {err}");
-        // 真实存在的文件可以写入。
-        let exe = dir.path().join("ffmpeg.exe");
-        fs::write(&exe, b"fake").unwrap();
-        let a = parse_assignment(&format!("ffmpeg_path={}", exe.display())).unwrap();
-        assert_eq!(a.value, json!(exe.display().to_string()));
     }
 
     #[test]
@@ -1004,42 +937,30 @@ mod tests {
         assert_eq!(again.effective.codec.value, CodecChoice::Hevc);
     }
 
+    /// 升级兼容：旧配置残留的 ffmpeg_path 必须静默忽略（不警告、不报错）。
     #[test]
-    fn resolve_rejects_missing_cli_ffmpeg() {
-        let dir = TempDir::new("ffmpeg_cli");
-        let global = GlobalOptions {
-            data_dir: Some(dir.path().to_path_buf()),
-            ffmpeg: Some(dir.path().join("missing.exe")),
-            ..Default::default()
-        };
-        let err = Settings::resolve(&global).unwrap_err();
-        assert_eq!(err.exit_code(), 2);
-        assert!(err.to_string().contains("--ffmpeg"), "实际: {err}");
-    }
-
-    #[test]
-    fn resolve_warns_and_downgrades_stale_file_ffmpeg() {
-        let dir = TempDir::new("ffmpeg_file");
-        let stale = dir.path().join("gone.exe");
+    fn resolve_silently_ignores_legacy_ffmpeg_path_key() {
+        let dir = TempDir::new("ffmpeg_legacy");
         fs::write(
             dir.path().join(CONFIG_FILE_NAME),
             format!(
                 r#"{{"ffmpeg_path":{}}}"#,
-                json!(stale.display().to_string())
+                json!(dir.path().join("gone.exe").display().to_string())
             ),
         )
         .unwrap();
         let settings = Settings::resolve(&global_with(dir.path())).unwrap();
-        assert_eq!(settings.effective.ffmpeg_path.source, Source::Default);
-        assert_eq!(settings.effective.ffmpeg_path.value, None);
         assert!(
-            settings.warnings.iter().any(|w| w.contains("ffmpeg_path")),
-            "实际: {:?}",
+            settings.warnings.is_empty(),
+            "遗留键不应产生警告: {:?}",
             settings.warnings
         );
-        // 过期配置不影响其它命令构建 driver。
+        // 遗留键不进入生效配置，也不影响其它命令构建 driver。
         let config = settings.driver_config(StreamPreference::default(), None);
-        assert_eq!(config.ffmpeg_path, None);
+        assert!(
+            config.ffmpeg.install_root.as_os_str().is_empty(),
+            "ffmpeg 定位应为默认（运行时取 exe 同目录）"
+        );
     }
 
     #[test]
@@ -1073,12 +994,9 @@ mod tests {
     #[test]
     fn driver_config_maps_new_switches() {
         let dir = TempDir::new("driver_cfg");
-        let exe = dir.path().join("ffmpeg.exe");
-        fs::write(&exe, b"fake").unwrap();
         let global = GlobalOptions {
             data_dir: Some(dir.path().to_path_buf()),
             vault: Some(VaultChoice::Keyring),
-            ffmpeg: Some(exe.clone()),
             on_conflict: Some(OnConflictChoice::Overwrite),
             proxy: Some(ProxyChoice::System),
             limit_rate: Some(4096.0),
@@ -1087,7 +1005,6 @@ mod tests {
         let settings = Settings::resolve(&global).unwrap();
         let config = settings.driver_config(StreamPreference::default(), None);
         assert_eq!(config.vault_backend, VaultBackend::Keyring);
-        assert_eq!(config.ffmpeg_path, Some(exe));
         assert_eq!(config.conflict, ConflictResolution::Overwrite);
         assert_eq!(config.proxy, driver::ProxyMode::System);
         assert_eq!(config.engine.rate_bps, 4096.0);

@@ -58,7 +58,7 @@ interface QrFlow {
 let qrFlow: QrFlow | null = null;
 let qrSeed = 20261206;
 
-const CONFIG_KEYS = ["proxy", "limit_rate", "qn", "codec", "audio", "output_dir", "ffmpeg_path", "vault", "on_conflict"] as const;
+const CONFIG_KEYS = ["proxy", "limit_rate", "qn", "codec", "audio", "output_dir", "vault", "on_conflict"] as const;
 type ConfigKey = (typeof CONFIG_KEYS)[number];
 const configValues: Partial<Record<ConfigKey, unknown>> = {};
 
@@ -81,7 +81,6 @@ function configDisplay(key: ConfigKey, value: unknown): string {
     return rate <= 0 ? "0（不限）" : `${formatBytes(rate)}/s`;
   }
   if (key === "qn") return value == null ? "自动（最高可用）" : String(value);
-  if (key === "ffmpeg_path") return value == null ? "自动探测（bundled → 系统 PATH）" : String(value);
   if (key === "proxy") return value === "none" ? "none（直连）" : value === "system" ? "system（跟随系统）" : String(value);
   if (key === "vault") return value === "keyring" ? "keyring（系统密钥库）" : "file（本地加密文件）";
   if (key === "on_conflict") return value === "overwrite" ? "overwrite（覆盖）" : "rename（保留两者，自动加 (n)）";

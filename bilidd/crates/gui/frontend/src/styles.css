@@ -129,9 +129,10 @@ a {
 }
 
 .brand-icon {
-  display: grid;
-  place-items: center;
-  color: var(--accent);
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
 }
 
 .brand-name {

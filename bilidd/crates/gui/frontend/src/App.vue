@@ -73,7 +73,7 @@ onMounted(async () => {
     <div class="app-shell">
       <header class="titlebar" data-tauri-drag-region @dblclick="onTitleDblClick">
         <div class="titlebar-brand" data-tauri-drag-region>
-          <span class="brand-icon"><Icon name="tv" :size="18" /></span>
+          <img class="brand-icon" src="/brand.png" alt="" width="18" height="18" />
           <span class="brand-name" data-tauri-drag-region>bilidd</span>
           <span v-if="!isTauri" class="brand-tag">demo</span>
         </div>

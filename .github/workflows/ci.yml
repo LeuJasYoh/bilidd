@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: fmt / clippy / test (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: bilidd
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链（stable + rustfmt + clippy）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bilidd
+
+      - name: 安装 ffmpeg（失败不阻塞，mux/driver 的 ffmpeg 测试会优雅跳过）
+        continue-on-error: true
+        run: choco install ffmpeg -y --no-progress
+
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy（信息性，历史告警未清）
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets
+
+      - name: cargo test --workspace
+        run: cargo test --workspace

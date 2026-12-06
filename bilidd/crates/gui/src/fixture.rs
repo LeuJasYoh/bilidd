@@ -233,6 +233,11 @@ impl Backend for FixtureBackend {
         Err(Error::fatal(0, "夹具模式不支持导入凭证"))
     }
 
+    fn logout(&self) -> CoreResult<()> {
+        // 夹具模式本就不登录：退出等价成功（前端仍走真实命令/事件路径）。
+        Ok(())
+    }
+
     async fn resolve(&self, _input: &str) -> CoreResult<ResolvedMedia> {
         Ok(fixture_media())
     }

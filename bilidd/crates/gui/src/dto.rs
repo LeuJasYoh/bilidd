@@ -323,6 +323,45 @@ pub struct BatchStarted {
 }
 
 // ===========================================================================
+// 命名预览
+// ===========================================================================
+
+/// 命名模板预览请求（前端下载页实时预览；纯渲染，不触发 IO/下载）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamingPreviewRequest {
+    /// 命名模板（driver 占位符白名单：{title}/{owner}/{qn}/{date}/{bvid}/{task_id}）。
+    pub template: String,
+    /// 渲染上下文（前端按当前解析结果/清单首项构造）。
+    #[serde(default)]
+    pub ctx: NamingContextView,
+}
+
+/// 命名上下文视图（与 driver::NameContext 同义；pubdate 为 unix 秒）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NamingContextView {
+    /// 媒体标题。
+    pub title: String,
+    /// UP 主/出品方。
+    pub owner: String,
+    /// 选定视频画质 qn。
+    pub qn: u32,
+    /// 发布时间（unix 秒；None/0 时 {date} 渲染为空）。
+    pub pubdate: Option<u64>,
+    /// BV 号（番剧可空）。
+    pub bvid: Option<String>,
+    /// 任务 id（真实入队后才生成；预览可为空，空结果兜底「bilidd」）。
+    pub task_id: String,
+}
+
+/// 命名预览结果（driver::naming::render_final_stem 渲染并净化后的文件名主干）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamingPreviewView {
+    /// 文件名主干（不含扩展名；扩展名/容器由 mux 决策）。
+    pub stem: String,
+}
+
+// ===========================================================================
 // 控制
 // ===========================================================================
 

@@ -285,6 +285,7 @@ mod tests {
             list_name: None,
             error: None,
             cover_url: None,
+            path: None,
         })
     }
 

@@ -64,6 +64,8 @@ export interface TaskRow {
   list_name: string | null;
   error: string | null;
   cover_url: string | null;
+  /** 交付文件路径（进程内缓存；重启/未完成为 null）→ 「打开文件」按钮。 */
+  path: string | null;
 }
 
 /** 行序（ui-logic::Order）。冻结调和在前端（交互态，D2）。 */
@@ -337,6 +339,30 @@ export interface BatchStarted {
   batch_id: string;
   list_name: string | null;
   total: number;
+}
+
+// ---------- 命名预览 ----------
+
+/** 命名上下文（与 driver::NameContext 同义；pubdate 为 unix 秒）。 */
+export interface NamingContextView {
+  title: string;
+  owner: string;
+  qn: number;
+  pubdate: number | null;
+  bvid: string | null;
+  /** 真实入队才生成；预览传空串（空结果兜底「bilidd」）。 */
+  task_id: string;
+}
+
+/** 命名模板预览请求（后端 driver::naming 同一套校验/渲染）。 */
+export interface NamingPreviewRequest {
+  template: string;
+  ctx: NamingContextView;
+}
+
+/** 命名预览结果（已净化文件名主干，不含扩展名）。 */
+export interface NamingPreviewView {
+  stem: string;
 }
 
 // ---------- 控制（进程级全局语义） ----------

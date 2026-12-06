@@ -12,9 +12,9 @@ use ui_logic::{Filter, SortSpec};
 use crate::dto::{
     BatchStarted, CleanRequest, CleanResult, ConfigPathView, ConfigRow, ConfigSetRequest,
     ControlRequest, ControlResult, DownloadManyStartRequest, DownloadStartRequest, DownloadStarted,
-    ImportCredentialsRequest, ImportCredentialsView, LoginStatusView, OpenPathRequest,
-    PickDirRequest, PickDirView, QrPollView, QrStartView, RefreshView, ResolveListView,
-    ResolvePreview, RetryRequest, RetryStarted, TasksListResult,
+    ImportCredentialsRequest, ImportCredentialsView, LoginStatusView, NamingPreviewRequest,
+    NamingPreviewView, OpenPathRequest, PickDirRequest, PickDirView, QrPollView, QrStartView,
+    RefreshView, ResolveListView, ResolvePreview, RetryRequest, RetryStarted, TasksListResult,
 };
 use crate::error::CmdResult;
 use crate::services;
@@ -73,6 +73,12 @@ pub async fn import_credentials(
     services::login::import_credentials(&state, request).await
 }
 
+/// 退出登录（清本机凭证 + 共享 jar cookie；发 login 事件）。
+#[tauri::command(rename_all = "snake_case")]
+pub fn logout(state: State<'_, AppState>) -> CmdResult<LoginStatusView> {
+    services::login::logout(&state)
+}
+
 // ===========================================================================
 // 解析
 // ===========================================================================
@@ -112,6 +118,12 @@ pub async fn download_many_start(
     request: DownloadManyStartRequest,
 ) -> CmdResult<BatchStarted> {
     services::download::download_many_start(&state, request).await
+}
+
+/// 命名模板真预览（driver::naming 同一套校验/渲染；非法模板返回错误）。
+#[tauri::command(rename_all = "snake_case")]
+pub fn naming_preview(request: NamingPreviewRequest) -> CmdResult<NamingPreviewView> {
+    services::naming::naming_preview(&request)
 }
 
 // ===========================================================================

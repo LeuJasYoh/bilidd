@@ -128,6 +128,11 @@ impl Backend for ScriptedBackend {
         Ok(())
     }
 
+    fn logout(&self) -> Result<()> {
+        self.record("logout");
+        Ok(())
+    }
+
     async fn resolve(&self, input: &str) -> Result<ResolvedMedia> {
         self.record(format!("resolve:{input}"));
         self.scripted_media()

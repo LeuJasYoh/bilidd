@@ -184,6 +184,7 @@ impl EventBridge {
                     match outcome {
                         BatchOutcome::Completed { path } => {
                             meta.container = mapping::container_from_path(path);
+                            meta.path = Some(path.display().to_string());
                         }
                         BatchOutcome::Failed { error } => {
                             meta.error = Some(error.message.clone());
@@ -202,12 +203,34 @@ impl EventBridge {
     }
 
     /// 批量最终报告校正（事件丢失时兜底；不重复发 batch 事件）。
+    ///
+    /// 同时把报告里的逐项终态回填任务上下文（容器/交付路径/失败原因）——
+    /// 即使 ItemFinished 事件丢失，「打开文件」也能在批量完成后生效。
     pub fn batch_report(&self, batch_id: &str, report: &driver::BatchReport) {
         self.runtime.with_batch(batch_id, |slot| {
             if let Some(session) = slot {
                 session.apply_report(report);
             }
         });
+        for entry in &report.items {
+            let Some(task_id) = entry.task_id.as_deref() else {
+                continue;
+            };
+            let mut meta = TaskMeta::default();
+            match &entry.outcome {
+                BatchOutcome::Completed { path } => {
+                    meta.container = mapping::container_from_path(path);
+                    meta.path = Some(path.display().to_string());
+                }
+                BatchOutcome::Failed { error } => {
+                    meta.error = Some(error.message.clone());
+                }
+                _ => {}
+            }
+            if meta != TaskMeta::default() {
+                self.runtime.merge_task_meta(task_id, meta);
+            }
+        }
     }
 
     /// 任务库变更通知（前端收到后重新 tasks_list）。
@@ -367,9 +390,10 @@ mod tests {
         assert_eq!(finished["kind"], "item-finished");
         assert_eq!(finished["outcome"], "completed");
         assert_eq!(finished["progress"]["succeeded"], 1);
-        // 容器写进任务上下文（TaskRow.container 来源）。
+        // 容器/交付路径写进任务上下文（TaskRow.container / TaskRow.path 来源）。
         let meta = runtime.task_meta("t0").expect("任务上下文");
         assert_eq!(meta.container.as_deref(), Some("mp4"));
+        assert_eq!(meta.path.as_deref(), Some("D:/out/a.MP4"));
         assert_eq!(meta.list_name.as_deref(), Some("收藏夹"));
         // 库变更通知。
         let tasks = sink.last(EVENT_TASKS).expect("tasks 事件");
@@ -407,6 +431,46 @@ mod tests {
             Some("网络错误")
         );
         assert_eq!(sink.last(EVENT_TASKS).unwrap()["reason"], "task-finished");
+    }
+
+    #[test]
+    fn batch_report_backfills_path_and_error_when_events_lost() {
+        let (bridge, _sink, runtime) = bridge();
+        runtime.create_batch(BatchSession::new("b1", None, vec![]));
+        // 模拟 ItemFinished 事件丢失：只有最终报告到达。
+        let report = driver::BatchReport {
+            status: driver::BatchStatus::PartiallyFailed,
+            items: vec![
+                driver::BatchItemReport {
+                    item: item_ref(0),
+                    task_id: Some("t-ok".into()),
+                    outcome: BatchOutcome::Completed {
+                        path: std::path::PathBuf::from("D:/out/ok.mp4"),
+                    },
+                },
+                driver::BatchItemReport {
+                    item: item_ref(1),
+                    task_id: Some("t-bad".into()),
+                    outcome: BatchOutcome::Failed {
+                        error: contract::Error::fatal(0, "网络错误"),
+                    },
+                },
+            ],
+            warnings: vec![],
+            succeeded: 1,
+            failed: 1,
+            skipped: 0,
+            unsupported: 0,
+            paused: 0,
+            cancelled: 0,
+        };
+        bridge.batch_report("b1", &report);
+        let ok = runtime.task_meta("t-ok").expect("完成任务上下文");
+        assert_eq!(ok.path.as_deref(), Some("D:/out/ok.mp4"));
+        assert_eq!(ok.container.as_deref(), Some("mp4"));
+        let bad = runtime.task_meta("t-bad").expect("失败任务上下文");
+        assert_eq!(bad.error.as_deref(), Some("网络错误"));
+        assert!(bad.path.is_none());
     }
 
     #[test]

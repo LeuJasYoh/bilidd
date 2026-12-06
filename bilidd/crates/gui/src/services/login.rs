@@ -115,6 +115,18 @@ pub async fn refresh(state: &AppState) -> CmdResult<RefreshView> {
     }
 }
 
+/// 退出登录：清本机凭证（vault 删除 + 共享 jar 登录 cookie），发 login 事件。
+///
+/// 失败（如凭证文件被占用）返回错误，前端提示后仍可手动删数据目录；
+/// 成功与否都返回未登录态视图，避免前端胶囊停留在过期登录态。
+pub fn logout(state: &AppState) -> CmdResult<LoginStatusView> {
+    let core = state.core()?;
+    core.logout()?;
+    let status = LoginStatusView::default();
+    state.bridge().login("logout", &status);
+    Ok(status)
+}
+
 /// 导入凭证包（cookies 键值 + 可选 refresh_token）。
 pub async fn import_credentials(
     state: &AppState,
@@ -143,7 +155,7 @@ pub async fn import_credentials(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{test_state, ScriptedBackend};
+    use crate::testing::{test_state, RecordingHarness, ScriptedBackend};
     use std::sync::Arc;
 
     #[tokio::test]
@@ -186,6 +198,51 @@ mod tests {
         let view = refresh(&state).await.unwrap();
         assert_eq!(view.state, "need-relogin");
         assert_eq!(view.message.as_deref(), Some("token 轮换"));
+    }
+
+    #[test]
+    fn logout_clears_backend_credentials_and_emits_login_event() {
+        let backend = Arc::new(ScriptedBackend::default());
+        let harness = RecordingHarness::new(backend.clone());
+        let status = logout(&harness.state).unwrap();
+        assert!(!status.logged_in);
+        assert!(status.uname.is_empty());
+        assert!(status.mid.is_none());
+        assert!(
+            backend
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call == "logout"),
+            "应调用内核 logout"
+        );
+        let event = harness.sink.last("login").expect("login 事件");
+        assert_eq!(event["source"], "logout");
+        assert_eq!(event["status"]["logged_in"], false);
+        assert_eq!(event["status"]["uname"], "");
+    }
+
+    #[test]
+    fn logout_without_core_reports_startup_error() {
+        // 内核初始化失败（core=None）时命令返回启动错误，不 panic。
+        let dir = tempfile::tempdir().unwrap();
+        let config = std::sync::Arc::new(crate::config::ConfigService::open(dir.path()).unwrap());
+        let sink = std::sync::Arc::new(crate::events::RecordingSink::default());
+        let runtime = std::sync::Arc::new(crate::state::Runtime::new(
+            crate::state::ModeFlags::default(),
+        ));
+        let state = AppState::new(
+            dir.path().to_path_buf(),
+            None,
+            Some("内核初始化失败".into()),
+            sink,
+            config,
+            runtime,
+            crate::state::ModeFlags::default(),
+        );
+        let error = logout(&state).unwrap_err();
+        assert!(error.message.contains("内核初始化失败"));
     }
 
     #[tokio::test]

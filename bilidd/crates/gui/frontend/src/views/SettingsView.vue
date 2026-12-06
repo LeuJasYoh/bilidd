@@ -3,8 +3,8 @@
 // pick_dir 原生选目录，open_path 打开数据目录。主题/动画三态真切换（v1 localStorage 记忆）。
 // 命名模板/并发/分层/跳过已完成为会话级下载默认（随入队 opts 发送；后端 config 无这些键）。
 // 每行给来源标签 + 重置（value=null 回默认）；文本/数字输入失焦/回车才提交（防抖落盘）。
-import { computed, ref, watch } from "vue";
-import { NButton, NInput, NInputNumber, NPopover, NRadio, NRadioGroup, NSelect, NSwitch, NTag, NTooltip } from "naive-ui";
+import { computed, ref, toRef, watch } from "vue";
+import { NButton, NInput, NInputNumber, NPopover, NRadio, NRadioGroup, NSelect, NSwitch, NTag } from "naive-ui";
 import Icon from "../components/Icon.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
 import { isTauri } from "../ipc/client";
@@ -17,7 +17,7 @@ import { motionMode, setMotion } from "../stores/theme";
 import { loginOpen, setOverlay } from "../stores/ui";
 import { AUDIO_OPTIONS, CODEC_OPTIONS, QN_OPTIONS } from "../utils/status";
 import type { MotionMode } from "../styles/tokens";
-import { demoToday, renderDemoName } from "../demo/format";
+import { useNamingPreview } from "../stores/naming";
 
 // ---------- 文本/数字草稿（失焦/回车提交） ----------
 
@@ -84,14 +84,17 @@ const motionOptions: { value: MotionMode; label: string }[] = [
   { value: "off", label: "关" },
 ];
 
-/** 命名预览仅演示模式（真实文件名由后端渲染）。 */
-const namePreview = computed(() => {
-  if (isTauri) return "";
-  return renderDemoName(session.nameTemplate, {
-    title: "城市夜景延时摄影合集", owner: "影像记录者", qn: 80,
-    bvid: "BV1demo001", date: demoToday(), task_id: "t-demo",
-  }) + ".mp4";
-});
+/** 命名预览：后端 naming_preview 真渲染（与真实下载同一套校验/净化）。 */
+const namingTemplate = toRef(session, "nameTemplate");
+const { stem: namingStem, error: namingError } = useNamingPreview(namingTemplate, () => ({
+  title: "示例视频",
+  owner: "UP主",
+  qn: 80,
+  pubdate: null,
+  bvid: "BV1xx411c7mD",
+  task_id: "",
+}));
+const namingFileName = computed(() => (namingStem.value ? `${namingStem.value}.mp4` : ""));
 
 // ---------- 目录 ----------
 
@@ -153,7 +156,8 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
         <div class="s-info">
           <div class="s-title">命名模板 <NTag size="small" :bordered="false">会话默认</NTag></div>
           <div class="s-desc">变量：{title} {owner} {qn} {date} {bvid} {task_id}；随每次入队发送，非法占位符后端会拒绝。</div>
-          <code v-if="!isTauri" class="s-path s-preview">{{ namePreview }}</code>
+          <code v-if="namingFileName" class="s-path s-preview">{{ namingFileName }}</code>
+          <p v-if="namingError" class="field-error">{{ namingError }}</p>
         </div>
         <div class="s-control"><NInput v-model:value="session.nameTemplate" size="small" class="s-input" aria-label="命名模板" /></div>
       </div>
@@ -319,13 +323,7 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
         <div class="s-control s-control-row">
           <NTag v-if="account.loggedIn" size="small" type="success" :bordered="false">{{ account.uname }}</NTag>
           <NButton v-if="account.loggedIn" size="small" quaternary @click="refreshCredentials">刷新凭证</NButton>
-          <!-- v-if 放在 Tooltip 外层：trigger 插槽必须恒有恰好一个子节点（vueuc follower）。 -->
-          <NTooltip v-if="account.loggedIn" trigger="hover" :disabled="!isTauri">
-            <template #trigger>
-              <NButton size="small" quaternary :disabled="isTauri" @click="logout">退出登录</NButton>
-            </template>
-            当前版本后端未提供退出登录命令；凭证文件位于数据目录
-          </NTooltip>
+          <NButton v-if="account.loggedIn" size="small" quaternary @click="logout">退出登录</NButton>
           <NButton v-if="!account.loggedIn" size="small" type="primary" secondary @click="loginOpen = true">
             <template #icon><Icon name="qr" :size="14" /></template>
             登录

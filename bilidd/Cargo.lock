@@ -2056,6 +2056,7 @@ dependencies = [
  "qrcode",
  "serde",
  "serde_json",
+ "session",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

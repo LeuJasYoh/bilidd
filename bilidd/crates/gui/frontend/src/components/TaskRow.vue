@@ -9,7 +9,6 @@ import { NButton, NCheckbox, NTag, NTooltip } from "naive-ui";
 import CoverPlaceholder from "./CoverPlaceholder.vue";
 import Icon from "./Icon.vue";
 import ProgressBar from "./ProgressBar.vue";
-import { isTauri } from "../ipc/client";
 import type { TaskRow } from "../ipc/types";
 import { toneVar } from "../utils/status";
 import { clockFromUnix } from "../utils/datetime";
@@ -74,8 +73,8 @@ const actions = computed<ActionDef[]>(() => {
       return [
         {
           kind: "open-file", icon: "file", label: "打开文件",
-          // 后端 v1 TaskRow 未携带交付路径 → 真 IPC 模式禁用并说明。
-          disabled: isTauri,
+          // 只有后端回填了交付路径（本次下载完成）才启用；重启后缓存清空。
+          disabled: !t.path,
         },
         { kind: "open-dir", icon: "folder", label: "打开输出目录" },
         { kind: "redownload", icon: "retry", label: "重新下载" },
@@ -86,9 +85,13 @@ const actions = computed<ActionDef[]>(() => {
   }
 });
 
-const openFileTip = computed(() =>
-  isTauri ? "当前版本后端未返回交付文件路径，可用「打开输出目录」定位" : "浏览器演示：需在桌面端调用系统打开",
-);
+const openFileTip = computed(() => {
+  const t = props.task;
+  if (!t.path) {
+    return "交付路径仅在本次下载完成后可用（重启清空），可用「打开输出目录」定位";
+  }
+  return `打开文件：${t.path}`;
+});
 </script>
 
 <template>

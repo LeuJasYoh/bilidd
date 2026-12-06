@@ -36,6 +36,8 @@ pub trait Backend: Send + Sync {
         cookies: &[(String, String)],
         refresh_token: Option<String>,
     ) -> Result<()>;
+    /// 退出登录：删除持久化凭证 + 清共享 jar 的登录 cookie。
+    fn logout(&self) -> Result<()>;
 
     // ---------- 解析 ----------
     /// 完整解析（含真实档位/文件规格）。
@@ -148,6 +150,26 @@ impl Backend for DriverBackend {
         self.driver.import_credentials(cookies, refresh_token)
     }
 
+    fn logout(&self) -> Result<()> {
+        // 1) 删除持久化凭证（file/keyring；与 driver 内部 credential_store_for 同构；
+        //    driver 门面没有 logout，优先不改 driver）。
+        clear_stored_credentials(self.driver.config())?;
+        // 2) 清共享 jar 的登录 cookie：reqwest Jar 无删除 API，先用空值覆盖同名
+        //    cookie（后续请求不再携带有效 SESSDATA），再从可持久化快照移除，
+        //    保证进程退出后不会被重新写回 vault。
+        let http = self.driver.http();
+        for name in session::HARVEST_COOKIE_KEYS {
+            http.set_cookie(
+                name,
+                "",
+                session::DEFAULT_COOKIE_DOMAIN,
+                session::DEFAULT_COOKIE_PATH,
+            );
+            http.remove_cookie(name, session::DEFAULT_COOKIE_DOMAIN);
+        }
+        Ok(())
+    }
+
     async fn resolve(&self, input: &str) -> Result<ResolvedMedia> {
         self.driver.resolve(input).await
     }
@@ -251,5 +273,45 @@ impl Backend for DriverBackend {
 
     fn shutdown(&self) -> Result<()> {
         self.driver.shutdown()
+    }
+}
+
+/// 删除持久化登录凭证（与 driver 内部 credential_store_for 同构）。
+///
+/// GUI 不需要 driver 新增 logout 门面：凭证后端选择只依赖 DriverConfig
+/// 的公开字段（vault_backend + credentials_dir），直接复用 session::CredentialStore
+/// 删除即可（不存在视为成功）。
+pub(crate) fn clear_stored_credentials(config: &driver::DriverConfig) -> Result<()> {
+    let store = match config.vault_backend {
+        driver::VaultBackend::File => session::CredentialStore::file(&config.credentials_dir),
+        driver::VaultBackend::Keyring => session::CredentialStore::keyring(),
+    };
+    store.delete()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use session::{CookieSet, CredentialBundle};
+
+    fn sample_bundle() -> CredentialBundle {
+        let mut set = CookieSet::new();
+        set.insert("SESSDATA", "abc%2Cdef");
+        set.insert("bili_jct", "0123456789abcdef0123456789abcdef");
+        CredentialBundle::new(set.to_net_entries(), None, 1, None, None).unwrap()
+    }
+
+    #[test]
+    fn clear_stored_credentials_removes_file_vault_and_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = driver::DriverConfig::with_data_dir(dir.path());
+        let store = session::CredentialStore::file(&config.credentials_dir);
+        store.save(&sample_bundle()).unwrap();
+        assert!(store.load().unwrap().is_some(), "准备：凭证已落盘");
+
+        clear_stored_credentials(&config).unwrap();
+        assert!(store.load().unwrap().is_none(), "logout 后凭证应被删除");
+        // 幂等：再次退出不报错（不存在视为成功）。
+        clear_stored_credentials(&config).unwrap();
     }
 }

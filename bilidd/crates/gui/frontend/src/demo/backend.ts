@@ -155,6 +155,8 @@ function toRow(t: DemoTask): TaskRow {
     list_name: parent ? parent.title : null,
     error: t.failReason ?? null,
     cover_url: null,
+    // mock 交付路径：完成项给假路径（让「打开文件」按钮在演示里也可点，openPath 只弹提示）。
+    path: t.status === "completed" ? `${t.dir}\\${t.filename}` : null,
   };
 }
 
@@ -479,6 +481,46 @@ function tiersOf(bvid: string): QualityTier[] {
   return (bvid === "BV1demo001" ? downloadedPreview : singlePreview).tiers;
 }
 
+/** mock 命名上下文（与 ipc/types NamingContextView 同形；仅演示路径使用）。 */
+interface DemoNamingCtx {
+  title?: string;
+  owner?: string;
+  qn?: number;
+  pubdate?: number | null;
+  bvid?: string | null;
+  task_id?: string;
+}
+
+/** mock 命名预览：白名单/花括号校验对齐 driver::naming，渲染用 demo 等价实现。 */
+function demoNamingStem(request: { template?: string; ctx?: DemoNamingCtx }): string {
+  const template = String(request.template ?? "").trim();
+  if (!template) {
+    throw { kind: "fatal", code: 0, message: "命名模板非法：命名模板不能为空（默认 {title}）" };
+  }
+  const allowed = ["title", "owner", "qn", "date", "bvid", "task_id"];
+  let rest = template;
+  for (;;) {
+    const start = rest.indexOf("{");
+    if (start < 0) break;
+    const after = rest.slice(start + 1);
+    const end = after.indexOf("}");
+    if (end < 0) {
+      throw { kind: "fatal", code: 0, message: `命名模板非法：命名模板花括号不配对（缺少 }）：${template}` };
+    }
+    const name = after.slice(0, end);
+    if (!allowed.includes(name)) {
+      throw { kind: "fatal", code: 0, message: `命名模板非法：命名模板含未知占位符 {${name}}` };
+    }
+    rest = after.slice(end + 1);
+  }
+  const ctx = request.ctx ?? {};
+  const date = ctx.pubdate ? new Date(ctx.pubdate * 1000).toISOString().slice(0, 10) : "";
+  return renderDemoName(template, {
+    title: ctx.title ?? "", owner: ctx.owner ?? "", qn: ctx.qn ?? 0,
+    bvid: ctx.bvid ?? "", date, task_id: ctx.task_id ?? "",
+  });
+}
+
 // ---------- 解析投影（夹具 → ResolvePreview / ResolveListView） ----------
 
 function previewOf(input: string): ResolvePreview {
@@ -658,7 +700,7 @@ const handlers: Record<string, (args: Record<string, any>) => unknown> = {
     emitLogin("import");
     return { imported, has_refresh_token: Boolean(request.refresh_token?.trim()) };
   },
-  demo_logout: () => {
+  logout: () => {
     account = { logged_in: false, uname: "", mid: null };
     emitLogin("logout");
     return { ...account };
@@ -667,6 +709,11 @@ const handlers: Record<string, (args: Record<string, any>) => unknown> = {
   // 解析
   resolve_preview: (args) => previewOf(String(args.input ?? "")),
   resolve_list: (args) => listOf(String(args.input ?? "")),
+
+  // 命名（driver::naming 的演示等价实现；真后端走 Rust 同一套函数）
+  naming_preview: (args) => ({
+    stem: demoNamingStem((args.request ?? {}) as { template?: string; ctx?: DemoNamingCtx }),
+  }),
 
   // 下载
   download_start: (args): DownloadStarted => {

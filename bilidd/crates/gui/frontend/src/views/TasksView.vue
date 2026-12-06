@@ -203,7 +203,8 @@ function onAction(t: TaskRowModel, kind: RowAction): void {
       void retryTask(t.task_id);
       break;
     case "open-file":
-      void openPath(outDir.value);
+      // 后端回填的交付路径（本次进程内缓存）；无值时回退输出目录。
+      void openPath(t.path ?? outDir.value);
       break;
     case "open-dir":
       void openPath(outDir.value);

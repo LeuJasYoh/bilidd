@@ -9,5 +9,6 @@ pub mod control;
 pub mod download;
 pub mod login;
 pub mod misc;
+pub mod naming;
 pub mod resolve;
 pub mod tasks;

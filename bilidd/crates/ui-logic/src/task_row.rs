@@ -90,6 +90,11 @@ pub struct TaskRow {
     pub error: Option<String>,
     /// 封面 URL（可空）。
     pub cover_url: Option<String>,
+    /// 交付文件路径（下载完成时的落盘绝对路径；进度/未知/重启恢复为 None）。
+    ///
+    /// 只在本次进程内缓存（GUI Runtime 的 TaskMeta），store 不持久化；
+    /// 前端「打开文件」按钮据此启用，None 时禁用并提示用「打开输出目录」。
+    pub path: Option<String>,
 }
 
 impl TaskRow {
@@ -142,6 +147,8 @@ pub struct TaskSeed {
     pub error: Option<String>,
     /// 封面 URL。
     pub cover_url: Option<String>,
+    /// 交付文件路径（下载完成后由 GUI 后端回填；未知为 None）。
+    pub path: Option<String>,
 }
 
 /// 投影：[`TaskSeed`] → [`TaskRow`]（状态文案/语义色/格式化/画质名在此完成）。
@@ -194,6 +201,7 @@ pub fn project(seed: &TaskSeed) -> TaskRow {
         list_name: seed.list_name.clone(),
         error: seed.error.clone(),
         cover_url: seed.cover_url.clone(),
+        path: seed.path.clone(),
     }
 }
 
@@ -218,6 +226,7 @@ mod tests {
             list_name: Some("收藏夹".into()),
             error: None,
             cover_url: Some("https://example.invalid/cover.jpg".into()),
+            path: None,
         }
     }
 
@@ -246,7 +255,21 @@ mod tests {
             row.cover_url.as_deref(),
             Some("https://example.invalid/cover.jpg")
         );
+        assert!(row.path.is_none());
         assert!(row.status_sub_text.is_none());
+    }
+
+    #[test]
+    fn delivery_path_is_passed_through_without_rewriting() {
+        let mut input = seed();
+        input.path = Some("D:\\out\\示例 视频.mp4".into());
+        let row = project(&input);
+        assert_eq!(row.path.as_deref(), Some("D:\\out\\示例 视频.mp4"));
+        // 路径不参与其它展示字段（不 trim/不改容器）。
+        assert_eq!(row.container, "mp4");
+        // JSON 往返保留 path（前端「打开文件」用）。
+        let back: TaskRow = serde_json::from_str(&serde_json::to_string(&row).unwrap()).unwrap();
+        assert_eq!(back.path, row.path);
     }
 
     #[test]

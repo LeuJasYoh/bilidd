@@ -44,6 +44,8 @@ pub struct TaskMeta {
     pub error: Option<String>,
     /// 封面 URL。
     pub cover_url: Option<String>,
+    /// 交付文件路径（下载完成后回填；「打开文件」按钮来源）。
+    pub path: Option<String>,
 }
 
 impl TaskMeta {
@@ -60,6 +62,9 @@ impl TaskMeta {
         }
         if other.cover_url.is_some() {
             self.cover_url = other.cover_url.clone();
+        }
+        if other.path.is_some() {
+            self.path = other.path.clone();
         }
     }
 }
@@ -656,10 +661,23 @@ mod tests {
         assert_eq!(meta.list_name.as_deref(), Some("收藏夹"));
         assert_eq!(meta.container.as_deref(), Some("mp4"));
         meta.merge(&TaskMeta {
+            path: Some("D:\\out\\a.mp4".into()),
+            ..TaskMeta::default()
+        });
+        assert_eq!(
+            meta.container.as_deref(),
+            Some("mp4"),
+            "追加信息不清空已有上下文"
+        );
+        assert_eq!(meta.path.as_deref(), Some("D:\\out\\a.mp4"));
+        meta.merge(&TaskMeta {
             list_name: Some("新列表".into()),
             ..TaskMeta::default()
         });
         assert_eq!(meta.list_name.as_deref(), Some("新列表"));
+        // None 字段不覆盖已有值（merge 只覆盖 Some）。
+        meta.merge(&TaskMeta::default());
+        assert_eq!(meta.path.as_deref(), Some("D:\\out\\a.mp4"));
     }
 
     #[test]

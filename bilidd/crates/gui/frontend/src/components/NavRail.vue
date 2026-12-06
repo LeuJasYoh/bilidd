@@ -2,9 +2,8 @@
 // 左侧图标轨（56–64px，stanzhai/BiliDesk 实证）：图标 + 10.5px 文字；
 // 任务项带运行数徽标；底部账号胶囊（未登录→登录模态；已登录→账号弹出菜单）。
 // 导航语义：nav + a[aria-current=page]（不用 tabs，Web#1）。窄窗收纯图标（CSS）。
-import { NButton, NPopover, NTooltip } from "naive-ui";
+import { NButton, NPopover } from "naive-ui";
 import Icon from "./Icon.vue";
-import { isTauri } from "../ipc/client";
 import { account, logout, refreshCredentials } from "../stores/account";
 import { activeCount } from "../stores/tasks";
 import { currentView, loginOpen, navigate, setOverlay, type ViewId } from "../stores/ui";
@@ -64,15 +63,10 @@ function linkLabel(id: ViewId, label: string): string {
             <template #icon><Icon name="refresh" :size="14" /></template>
             刷新凭证
           </NButton>
-          <NTooltip trigger="hover" :disabled="!isTauri">
-            <template #trigger>
-              <NButton size="small" quaternary block :disabled="isTauri" @click="logout">
-                <template #icon><Icon name="logout" :size="14" /></template>
-                退出登录
-              </NButton>
-            </template>
-            当前版本后端未提供退出登录命令；凭证文件位于数据目录
-          </NTooltip>
+          <NButton size="small" quaternary block @click="logout">
+            <template #icon><Icon name="logout" :size="14" /></template>
+            退出登录
+          </NButton>
         </div>
       </NPopover>
       <button v-else type="button" class="account-btn" aria-label="未登录，点击登录" @click="loginOpen = true">

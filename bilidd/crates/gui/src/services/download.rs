@@ -184,6 +184,8 @@ pub(crate) fn spawn_single_download(
                     &task_id,
                     TaskMeta {
                         container: mapping::container_from_path(&path),
+                        // 「打开文件」按钮来源：交付路径只在本次进程内缓存（重启丢失）。
+                        path: Some(path.display().to_string()),
                         ..TaskMeta::default()
                     },
                 );
@@ -408,16 +410,10 @@ mod tests {
             .payloads("progress")
             .iter()
             .any(|payload| payload["task_id"] == started.task_id));
-        assert_eq!(
-            harness
-                .state
-                .runtime
-                .task_meta(&started.task_id)
-                .unwrap()
-                .container
-                .as_deref(),
-            Some("mp4")
-        );
+        let meta = harness.state.runtime.task_meta(&started.task_id).unwrap();
+        assert_eq!(meta.container.as_deref(), Some("mp4"));
+        // 交付路径回填（前端「打开文件」按钮来源）。
+        assert_eq!(meta.path.as_deref(), Some("D:/out/示例.MP4"));
     }
 
     #[tokio::test]

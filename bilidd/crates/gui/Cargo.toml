@@ -35,6 +35,8 @@ base64 = "0.22"
 driver = { path = "../driver" }
 ui-logic = { path = "../ui-logic" }
 contract = { path = "../contract" }
+# 退出登录要清凭证：直接复用 session 的 CredentialStore（driver 门面无 logout，优先不改 driver）。
+session = { path = "../session" }
 
 # 可选：测试桥（R10/G5 用）。cargo test -p gui --features test-bridge 打开。
 [features]

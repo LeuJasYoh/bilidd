@@ -1,8 +1,8 @@
 // 账号 store（真 IPC）：login_status 启动恢复 + listen login 事件刷新胶囊；
 // 扫码：login_qr_start 拿后端渲染的 PNG data URL（前端不引 qrcode，Web#7），
 // 按 poll_interval_ms 轮询 login_qr_poll 三态（待扫/已扫待确认/过期），成功自动关窗。
-// Cookie 兜底 login_cookie；凭证包导入 import_credentials；强制刷新 refresh。
-// 后端 v1 无退出登录命令 → 真 IPC 模式退出按钮禁用 + 提示（demo 走 mock）。
+// Cookie 兜底 login_cookie；凭证包导入 import_credentials；强制刷新 refresh；退出登录 logout
+// （后端清 vault 凭证 + 共享 jar cookie，并发 login 事件；demo 走 mock 同名命令）。
 import { reactive } from "vue";
 import { asCommandError, invoke, isTauri, listen } from "../ipc/client";
 import type {
@@ -186,15 +186,12 @@ export async function refreshCredentials(): Promise<void> {
   }
 }
 
-/** 退出登录：后端 v1 未提供命令（真 IPC 禁用按钮）；demo 走 mock 清空。 */
+/** 退出登录：后端删除本机凭证（vault + 共享 jar cookie），login 事件刷新胶囊。 */
 export async function logout(): Promise<void> {
-  if (isTauri) {
-    pushToast("info", "当前版本后端未提供退出登录", "凭证文件位于数据目录，可手动删除");
-    return;
-  }
   try {
-    applyStatus(await invoke<LoginStatusView>("demo_logout"));
-  } catch {
-    // 演示退出失败静默。
+    applyStatus(await invoke<LoginStatusView>("logout"));
+    pushToast("info", "已退出登录", "本机保存的登录凭证已清除");
+  } catch (error) {
+    pushToast("error", "退出登录失败", asCommandError(error).message);
   }
 }

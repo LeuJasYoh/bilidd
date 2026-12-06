@@ -4,7 +4,7 @@
 // → 确认入队 download_start。列表链接 → resolve_list 清单（逐条勾选；v1 批量全局画质，
 // 逐行覆盖后端未支持 → 禁用 + 提示）→ download_many_start（回传勾选条目避免重复解析）。
 // 重复检测/已下载置灰用后端身份（identityRows）；多行链接本地组装清单走批量入队。
-import { computed, h, onMounted, ref } from "vue";
+import { computed, h, onMounted, ref, toRef } from "vue";
 import {
   NAlert, NButton, NDataTable, NInput, NInputNumber, NPopover, NSelect, NSwitch, NTag, NTooltip,
   type DataTableColumns, type DataTableRowKey,
@@ -22,7 +22,7 @@ import { openPath } from "../stores/tasks";
 import { outDir, pickDirectory, presetDirs, session, setConfig } from "../stores/settings";
 import { setOverlay } from "../stores/ui";
 import { AUDIO_OPTIONS, CODEC_OPTIONS, QN_OPTIONS } from "../utils/status";
-import { demoToday, renderDemoName } from "../demo/format";
+import { useNamingPreview, type NamingPreviewContext } from "../stores/naming";
 
 // ---------- 输入（IME 安全 Enter） ----------
 
@@ -66,19 +66,48 @@ const kindLabel = computed(() => {
   return kind === "bangumi" ? "番剧" : kind === "cheese" ? "课程" : kind === "audio" ? "音频" : "视频";
 });
 
-/** 命名预览仅演示模式（真实文件名由后端 driver::naming 渲染，前端不做等价实现）。 */
-const namePreview = computed(() => {
-  if (isTauri) return "";
+// ---------- 命名模板真预览（后端 naming_preview：driver::naming 同一套校验/渲染） ----------
+
+function bvOf(text: string): string | null {
+  return /BV[0-9A-Za-z]+/.exec(text)?.[0] ?? null;
+}
+
+/** 预览上下文：单视频用解析结果；批量用第一个勾选/支持项（任务 id 真实入队才生成）。 */
+const namingContext = computed<NamingPreviewContext | null>(() => {
   const p = dl.preview;
-  return renderDemoName(session.nameTemplate, {
-    title: p?.title ?? "城市夜景延时摄影合集",
-    owner: p?.owner ?? "影像记录者",
-    qn: dl.prefQn ?? p?.qn ?? 80,
-    bvid: p?.input ?? "BV1demo001",
-    date: demoToday(),
-    task_id: "t-demo",
-  }) + ".mp4";
+  if (p) {
+    return {
+      title: p.title,
+      owner: p.owner,
+      qn: dl.prefQn ?? p.qn,
+      pubdate: null,
+      bvid: bvOf(p.input),
+      task_id: "",
+    };
+  }
+  const list = dl.list;
+  if (!list) return null;
+  const item =
+    list.items.find((it) => dl.checked.includes(it.index) && it.supported) ??
+    list.items.find((it) => it.supported);
+  if (!item) return null;
+  return {
+    title: item.title,
+    owner: item.owner,
+    qn: dl.prefQn ?? 80,
+    pubdate: item.pubdate,
+    bvid: item.bvid,
+    task_id: "",
+  };
 });
+
+const nameTemplate = toRef(session, "nameTemplate");
+const { stem: namingStem, error: namingError } = useNamingPreview(
+  nameTemplate,
+  () => namingContext.value,
+);
+/** 扩展名由 mux 容器决策；预览展示常见 mp4 后缀 + 主干（后端权威渲染）。 */
+const namingFileName = computed(() => (namingStem.value ? `${namingStem.value}.mp4` : ""));
 
 // ---------- 目录（真 IPC pick_dir / 演示预设 popover） ----------
 
@@ -326,10 +355,11 @@ onMounted(async () => {
             <NButton size="small" quaternary @click="openDir">打开</NButton>
           </div>
         </div>
-        <div v-if="!isTauri" class="filename-row">
+        <div class="filename-row">
           <span class="field-label">预计文件名</span>
-          <code class="filename-preview">{{ namePreview }}</code>
+          <code class="filename-preview" title="后端 driver::naming 渲染；扩展名按容器自动选择（常见 mp4）">{{ namingFileName || "—" }}</code>
         </div>
+        <p v-if="namingError" class="field-error">{{ namingError }}</p>
         <div class="template-row">
           <span class="field-label">命名模板</span>
           <NInput v-model:value="session.nameTemplate" size="small" class="template-input" aria-label="命名模板" />
@@ -419,7 +449,11 @@ onMounted(async () => {
         </div>
       </div>
       <div class="batch-preview-rows">
-        <p v-if="!isTauri" class="filename-row"><span class="field-label">命名预览</span><code class="filename-preview">{{ namePreview }}</code></p>
+        <p class="filename-row">
+          <span class="field-label">命名预览</span>
+          <code class="filename-preview" title="以第一个勾选条目的元数据渲染；档位/标题以实际解析结果为准">{{ namingFileName || "—" }}</code>
+        </p>
+        <p v-if="namingError" class="field-error">{{ namingError }}</p>
         <p class="filename-row"><span class="field-label">保存目录</span><code class="filename-preview">{{ outDir }}{{ session.listSubdir && dl.list.title ? "（+ 列表同名子目录）" : "" }}</code></p>
       </div>
 

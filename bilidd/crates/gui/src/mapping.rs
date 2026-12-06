@@ -87,7 +87,7 @@ pub fn login_status_view(state: Option<&LoginState>) -> LoginStatusView {
 ///
 /// 语义（与 G2 约定一致）：
 /// - speed 只在 Downloading 时给（其余状态界面显示占位）；
-/// - container / list_name / error / cover_url 来自 G3 的上下文缓存（store 不持久化）。
+/// - container / list_name / error / cover_url / path 来自 G3 的上下文缓存（store 不持久化）。
 pub fn seed_from_stored(stored: &StoredTask, meta: Option<&TaskMeta>) -> TaskSeed {
     let identity = &stored.identity;
     let snapshot = &stored.snapshot;
@@ -112,6 +112,8 @@ pub fn seed_from_stored(stored: &StoredTask, meta: Option<&TaskMeta>) -> TaskSee
         list_name: meta.and_then(|meta| meta.list_name.clone()),
         error: meta.and_then(|meta| meta.error.clone()),
         cover_url: meta.and_then(|meta| meta.cover_url.clone()),
+        // 交付路径只来自 Runtime 缓存（进程内）；重启/未完成时为 None。
+        path: meta.and_then(|meta| meta.path.clone()),
     }
 }
 
@@ -492,6 +494,7 @@ mod tests {
             container: Some("mp4".into()),
             error: None,
             cover_url: Some("https://example.invalid/c.jpg".into()),
+            path: Some("D:\\out\\示例 视频.mp4".into()),
         };
         let seed = seed_from_stored(
             &stored(TaskStatus::Downloading, 5, Some(10), Some(1024.0 * 1024.0)),
@@ -514,6 +517,7 @@ mod tests {
             seed.cover_url.as_deref(),
             Some("https://example.invalid/c.jpg")
         );
+        assert_eq!(seed.path.as_deref(), Some("D:\\out\\示例 视频.mp4"));
         // 投影到 TaskRow（ui-logic）后展示字段齐全。
         let row = row_from_stored(
             &stored(TaskStatus::Downloading, 5, Some(10), Some(1024.0 * 1024.0)),
@@ -523,6 +527,8 @@ mod tests {
         assert_eq!(row.percent_text, "50.0%");
         assert_eq!(row.speed_text, "1.0 MiB/s");
         assert_eq!(row.container, "mp4");
+        // 交付路径透传到 TaskRow（前端「打开文件」来源）。
+        assert_eq!(row.path.as_deref(), Some("D:\\out\\示例 视频.mp4"));
     }
 
     #[test]
@@ -533,6 +539,7 @@ mod tests {
         assert!(seed.list_name.is_none());
         assert!(seed.error.is_none());
         assert!(seed.cover_url.is_none());
+        assert!(seed.path.is_none(), "无缓存时交付路径为 None");
 
         let mut failed = stored(TaskStatus::Failed, 1, Some(2), None);
         failed.completed_time = Some(1_700_000_100);

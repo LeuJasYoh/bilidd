@@ -13,6 +13,7 @@
 - 任务库：SQLite WAL 单写线程 + 进度快照 latest-wins + hash_id 查重 + 崩溃恢复。
 - CDN：PCDN/mcdn 过滤（全滤空回退原始链接）、CN 镜像改写候选层、HEAD→Range 探测回退、host 健康冷却。
 - 风控：API 令牌桶 + 四信号熔断（HTTP 412 / -352/-412/-403 / data.v_voucher / gaia 头）。
+- P1 补全：`<data-dir>/config.json` 默认配置（`config show/set/path`，损坏自动备份自愈）、`--vault`/`--ffmpeg`/`--on-conflict` 开关、`--json`/`--quiet` 与非 TTY 行式进度、Ctrl+C 优雅暂停（重跑续传）、`get` 多 URL 与 `--input` 文件批量。
 
 ## 构建与使用
 
@@ -35,11 +36,24 @@ cargo run -p cli -- --data-dir .\data get ep1113720 -o .\dl --qn 80 --codec hevc
 cargo run -p cli -- --data-dir .\data --proxy http://127.0.0.1:7890 --limit-rate 2M get BV1gM4y1i7zj -o .\dl
 # 任务列表
 cargo run -p cli -- --data-dir .\data list
+# 默认配置（写入 <data-dir>/config.json；优先级：命令行 > 文件 > 默认）
+cargo run -p cli -- --data-dir .\data config set limit_rate=2M
+cargo run -p cli -- --data-dir .\data config show
+# JSON 输出（脚本化）
+cargo run -p cli -- --data-dir .\data --json list
+# 凭证存储后端 / 自定义 ffmpeg / 重名策略
+cargo run -p cli -- --data-dir .\data --vault keyring --ffmpeg c:\ffmpeg\bin\ffmpeg.exe --on-conflict rename get BV1gM4y1i7zj -o .\dl
+# 多链接一次调用（串行、失败隔离、汇总）
+cargo run -p cli -- --data-dir .\data get BV1gM4y1i7zj ep1113720 -o .\dl
+# 输入文件
+cargo run -p cli -- --data-dir .\data get --input urls.txt -o .\dl
 ```
 
 `--codec`：auto（AV1>HEVC>AVC）/avc/hevc/av1；`--audio`：auto/hires/dolby/highest；`--qn`：80/116/120 等。
 
 `--proxy`：none/direct/off（默认，直连并忽略环境代理）、system/env/auto（跟随系统与环境变量）、或完整 URL（http/https/socks4/socks4a/socks5/socks5h，用户信息/端口可选）；非法值由 clap 拒绝（退出码 2）。`--limit-rate`：字节/秒，后缀 K/KB/KiB、M/MB/MiB、G/GB/GiB 按 1024 进位，可加 `/s`，允许小数（如 1.5MiB）；0/off/none/unlimited = 不限（其它显式数值最小 1 B/s）；仅限下载流量，不限制 API（API 另有 1 req/s 令牌桶）。两者均为全局参数，可写在子命令前后、可同时使用；显式指定时 get/login/refresh 会在启动阶段回显生效设置（如 `代理: http://127.0.0.1:7890`、`限速: 2.0 MiB/s`）。
+
+`--vault`：file/keyring，凭证包存储后端；`--ffmpeg`：自定义 ffmpeg 路径（启动即校验存在）；`--on-conflict`：rename/overwrite，重名处理策略。`--json`：get/list 结构化输出——单链接成功 `{url,title,task_id,path,status}`、失败 `{error:{kind,code,message}}`，多链接为逐项数组；`--quiet`：静默模式。非 TTY 环境输出行式进度（stderr，每 5 秒或每 10% 一行）。退出码约定：0 成功/优雅暂停、1 运行错误、2 参数错误。Ctrl+C 语义：第一次触发优雅暂停（pause → 落库 → 打印任务 id 与“重跑同命令可续传”提示，退出 0），再按一次强制退出（130）。
 
 ## 架构：10 个 crate，内核纯库 + CLI 薄壳
 
@@ -69,8 +83,9 @@ cli        clap 命令 + indicatif 进度（薄壳，只调 driver）
 
 ## 测试与质量
 
-- 全工作区 **719 个测试**（`cargo test --workspace` 28 个 test result 段落，含本机 ffmpeg 集成、本地 TCP mock、注入时钟），`cargo fmt --all --check` 通过。
+- 全工作区 **797 个测试**（`cargo test --workspace` 33 个 test result 段落，含本机 ffmpeg 集成、本地 TCP mock、注入时钟），`cargo fmt --all --check` 通过。
 - 单测全部离线；真实网络只出现在受控实测（见 design/M1/M2 与 CLI-收尾验收报告）。
+- CI：`.github/workflows/ci.yml`（Windows runner：fmt+test 门禁、clippy 信息性、choco ffmpeg）；仓库尚无远端，推送后 CI 才生效。
 
 ## 许可证与来源声明
 

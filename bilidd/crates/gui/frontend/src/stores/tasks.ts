@@ -1,122 +1,63 @@
-// 任务 mock store：夹具数据 + 固定节奏引擎（300ms tick，即「进度更新 300ms 节流」）。
-// 真实项目：行与 order 由 Rust ui-logic 计算（D2），前端只决定「何时采用新序」；
-// demo 在前端实现等价子集：liveIds（新序）持续计算，displayOrder 由视图按冻结规则采用。
-// 速度 EMA 平滑（stanzhai issue 42）、暂停保留断点（issue 43）、取消≠失败、自动重试倒计时。
+// 任务 store（真 IPC）：tasks_list 拿 rows/order/aggregate（后端 ui-logic 权威投影），
+// listen progress/batch/tasks 事件做 rAF/300ms 合并 patch——不重播动画、不在前端算业务语义。
+// 前端只保留交互态：搜索防抖 250ms、筛选/排序选择、表切换（进行中/已完成两张表）。
+// 冻结行序的触发与调和在 TasksView（D2：指针在表/遮罩打开→冻结，新行插前驱后）。
+// 浏览器预览（!isTauri）经 demo mock 后端走完全相同的路径。
 import { computed, reactive, ref, watch } from "vue";
-import { buildTaskFixtures } from "../fixtures/tasks";
+import { asCommandError, invoke, isTauri, listen } from "../ipc/client";
+import type {
+  AggregateProgress,
+  BatchProgress,
+  CleanResult,
+  ControlResult,
+  ControlScope,
+  Filter,
+  SortKey,
+  SortSpec,
+  TaskRow,
+  TasksChangedEvent,
+  TasksListResult,
+  TaskStatus,
+  UiBatchEvent,
+  UiProgressEvent,
+} from "../ipc/types";
 import { pushToast } from "./toast";
-import { settings } from "./settings";
 
-export type TaskStatus = "queued" | "downloading" | "paused" | "merging" | "completed" | "failed";
+/** 首帧占位聚合（refresh 落地前的空态；数值随后全部来自后端）。 */
+const EMPTY_AGGREGATE: AggregateProgress = {
+  total: 0, finished: 0, running: 0, failed: 0, paused: 0, queued: 0,
+  downloaded_bytes: 0, total_bytes: 0, percent: 0,
+  percent_text: "0.0%", downloaded_text: "0 B", total_text: "0 B", summary_text: "暂无任务",
+};
 
-export interface Task {
-  id: string;
-  kind: "single" | "batch";
-  bvid: string;
-  title: string;
-  up: string;
-  coverSeed: string;
-  /** 秒；批量组为 0。 */
-  duration: number;
-  status: TaskStatus;
-  downloaded: number;
-  /** null = 总量未知（不伪造百分比）。 */
-  total: number | null;
-  /** B/s，EMA 平滑后的展示速度。 */
-  speed: number;
-  /** 基准速度（夹具引擎用）。 */
-  baseSpeed: number;
-  qn: number;
-  qnName: string;
-  codec: string;
-  container: string;
-  dir: string;
-  filename: string;
-  failReason?: string;
-  /** 自动重试倒计时（秒）；null/undefined = 不自动重试。 */
-  autoRetryIn?: number | null;
-  retries: number;
-  createdAt: number;
-  completedAt: number | null;
-  parentId: string | null;
-  childIds: string[];
-  /** 合并阶段进度 0-100。 */
-  mergeProgress: number;
-  /** 夹具脚本：到 70% 失败一次（演示网络错误 + 自动重试）。 */
-  scriptFail?: boolean;
+/** 批量进度条信息（batch 事件累积；summary 后标记结束）。 */
+export interface BatchInfo {
+  batchId: string;
+  listName: string | null;
+  progress: BatchProgress;
+  finished: boolean;
 }
-
-const MiB = 1024 * 1024;
-const TICK_MS = 300;
 
 export const taskState = reactive({
-  tasks: buildTaskFixtures() as Record<string, Task>,
-  seq: 100,
+  rows: {} as Record<string, TaskRow>,
+  order: [] as string[],
+  aggregate: { ...EMPTY_AGGREGATE },
+  batches: {} as Record<string, BatchInfo>,
+  loading: false,
+  error: "",
 });
 
-/** ?static=1：引擎不推进（截图/像素对照用固定数据）。 */
-export const demoStatic = new URLSearchParams(window.location.search).get("static") === "1";
+/** 运行中任务数（导航徽标/状态栏；后端口径 running = 解析/下载/合并）。 */
+export const activeCount = computed(() => taskState.aggregate.running);
 
-// ---------- 派生视图 ----------
-
-export const allTasks = computed(() => Object.values(taskState.tasks));
-/** 叶子任务（单任务 + 批量子任务）：计数/聚合口径。 */
-export const leafTasks = computed(() => allTasks.value.filter((t) => t.kind === "single"));
-export const topLevelTasks = computed(() => allTasks.value.filter((t) => t.parentId === null));
-
-export function childrenOf(t: Task): Task[] {
-  return t.childIds.map((id) => taskState.tasks[id]).filter((x): x is Task => Boolean(x));
-}
-
-export const activeCount = computed(
-  () => leafTasks.value.filter((t) => t.status === "downloading" || t.status === "merging").length,
-);
-
-export const statusCounts = computed(() => {
-  const c: Record<TaskStatus, number> = { queued: 0, downloading: 0, paused: 0, merging: 0, completed: 0, failed: 0 };
-  for (const t of leafTasks.value) c[t.status]++;
+/** 当前行的状态计数（筛选选项装饰；进度聚合仍用后端 aggregate）。 */
+export const statusCounts = computed<Record<string, number>>(() => {
+  const c: Record<string, number> = {};
+  for (const row of Object.values(taskState.rows)) c[row.status] = (c[row.status] ?? 0) + 1;
   return c;
 });
 
-/** 批量聚合总进度（未知总量任务不计入字节口径，不伪造百分比）。 */
-export const aggregate = computed(() => {
-  let downloaded = 0;
-  let total = 0;
-  let finished = 0;
-  for (const t of leafTasks.value) {
-    if (t.total != null) {
-      downloaded += Math.min(t.downloaded, t.total);
-      total += t.total;
-    }
-    if (t.status === "completed") finished++;
-  }
-  return { downloaded, total, percent: total > 0 ? (downloaded / total) * 100 : 0, finished, count: leafTasks.value.length };
-});
-
-/** 汇总文案规则（BiliDesk）：1 个 / 2-3 个 / >3 个。 */
-export const summaryText = computed(() => {
-  const a = activeCount.value;
-  const agg = aggregate.value;
-  const total = leafTasks.value.length;
-  if (total === 0) return "暂无任务";
-  if (a === 0) return `共 ${total} 项 · 已完成 ${agg.finished} 项`;
-  if (a === 1) {
-    const t = leafTasks.value.find((x) => x.status === "downloading" || x.status === "merging");
-    const p = t ? taskPercent(t) : null;
-    return `正在下载 1 项${p != null ? ` · ${p.toFixed(1)}%` : ""}`;
-  }
-  if (a <= 3) return `正在下载 ${a} 项 · 共 ${total} 项`;
-  return `正在下载 ${a} 项 · 总进度 ${agg.percent.toFixed(1)}%`;
-});
-
-/** 行内进度百分比；null = 未知（显示「—」）。合并阶段显示合成进度。 */
-export function taskPercent(t: Task): number | null {
-  if (t.status === "merging") return t.mergeProgress;
-  if (t.total == null || t.total <= 0) return null;
-  return Math.min(100, (t.downloaded / t.total) * 100);
-}
-
-// ---------- 搜索（防抖）/ 筛选 / 排序 ----------
+// ---------- 查询交互态（防抖/筛选/排序/表切换） ----------
 
 export const searchInput = ref("");
 export const search = ref("");
@@ -128,12 +69,11 @@ watch(searchInput, (v) => {
   }, 250);
 });
 
-export type StatusFilter = "all" | TaskStatus;
-export const statusFilter = ref<StatusFilter>("all");
-
-export type SortKey = "created" | "title" | "progress" | "size" | "speed" | "status";
-export const sortKey = ref<SortKey>("created");
+export const statusFilter = ref<TaskStatus | "all">("all");
+export const sortKey = ref<SortKey>("created-at");
 export const sortDir = ref<"asc" | "desc">("desc");
+/** 后端两张表：进行中（含失败/暂停）/ 已完成。 */
+export const completedTable = ref(false);
 
 /** 点击列头：首次激活升序，重复点击切换方向（sortable-table 指南）。 */
 export function toggleSort(key: SortKey): void {
@@ -145,298 +85,237 @@ export function toggleSort(key: SortKey): void {
   }
 }
 
-const STATUS_RANK: Record<TaskStatus, number> = { downloading: 0, merging: 1, queued: 2, paused: 3, failed: 4, completed: 5 };
-const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
-
-/** 缺失值最后（不随方向翻转）；同值按名字升序兜底（Argus process_rows 语义）。 */
-function cmpNull(a: number | null, b: number | null, dir: number): number {
-  if (a == null && b == null) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  return dir * (a - b);
+export function clearFilters(): void {
+  statusFilter.value = "all";
+  searchInput.value = "";
+  search.value = "";
 }
 
-function compareTasks(a: Task, b: Task): number {
-  const dir = sortDir.value === "asc" ? 1 : -1;
-  let r = 0;
-  switch (sortKey.value) {
-    case "title":
-      r = dir * collator.compare(a.title, b.title);
-      break;
-    case "progress":
-      r = cmpNull(taskPercent(a), taskPercent(b), dir);
-      break;
-    case "size":
-      r = cmpNull(a.total, b.total, dir);
-      break;
-    case "speed":
-      r = cmpNull(a.status === "downloading" ? a.speed : null, b.status === "downloading" ? b.speed : null, dir);
-      break;
-    case "status":
-      r = dir * (STATUS_RANK[a.status] - STATUS_RANK[b.status]);
-      break;
-    default:
-      r = dir * (a.createdAt - b.createdAt);
+function currentFilter(): Filter {
+  return {
+    statuses: statusFilter.value === "all" ? [] : [statusFilter.value],
+    keyword: search.value,
+  };
+}
+
+function currentSort(): SortSpec {
+  return { key: sortKey.value, descending: sortDir.value === "desc" };
+}
+
+// ---------- 拉取（300ms 合并；last-request-wins） ----------
+
+let refreshTimer: number | undefined;
+let identityTimer: number | undefined;
+let refreshToken = 0;
+
+export async function refreshTasks(): Promise<void> {
+  const token = ++refreshToken;
+  taskState.loading = true;
+  try {
+    const result = await invoke<TasksListResult>("tasks_list", {
+      completed: completedTable.value,
+      filter: currentFilter(),
+      sort: currentSort(),
+    });
+    if (token !== refreshToken) return;
+    const map: Record<string, TaskRow> = {};
+    for (const row of result.rows) map[row.task_id] = row;
+    taskState.rows = map;
+    taskState.order = result.order.task_ids;
+    taskState.aggregate = result.aggregate;
+    taskState.error = "";
+  } catch (error) {
+    if (token === refreshToken) taskState.error = asCommandError(error).message;
+  } finally {
+    if (token === refreshToken) taskState.loading = false;
   }
-  if (r !== 0) return r;
-  const byName = collator.compare(a.title, b.title);
-  if (byName !== 0) return byName;
-  return b.createdAt - a.createdAt;
 }
 
-function matchesFilter(t: Task): boolean {
-  if (statusFilter.value !== "all" && t.status !== statusFilter.value) return false;
-  const q = search.value.toLowerCase();
-  if (!q) return true;
-  if (`${t.title} ${t.up} ${t.bvid}`.toLowerCase().includes(q)) return true;
-  // 批量组：任一子任务命中也保留组行。
-  return t.kind === "batch" && childrenOf(t).some((c) => `${c.title} ${c.up} ${c.bvid}`.toLowerCase().includes(q));
+/** 事件驱动的刷新合并（300ms trailing；progress 数值 patch 不经过这里）。 */
+export function scheduleRefresh(): void {
+  window.clearTimeout(refreshTimer);
+  refreshTimer = window.setTimeout(() => void refreshTasks(), 300);
 }
 
-/** 「新序」：随进度/排序/筛选持续重算。视图决定何时采用（冻结规则）。 */
-export const liveIds = computed(() =>
-  topLevelTasks.value
-    .filter(matchesFilter)
-    .sort(compareTasks)
-    .map((t) => t.id),
-);
+/** 身份缓存（重复检测/已下载置灰用后端身份 bvid+qn+status）：两张表全量行。 */
+export const identityRows = ref<TaskRow[]>([]);
 
-// ---------- 控制动作（取消≠失败；暂停保留断点） ----------
-
-function targetsOf(t: Task): Task[] {
-  return t.kind === "batch" ? childrenOf(t) : [t];
+export async function refreshIdentity(): Promise<void> {
+  try {
+    const [active, done] = await Promise.all([
+      invoke<TasksListResult>("tasks_list", { completed: false }),
+      invoke<TasksListResult>("tasks_list", { completed: true }),
+    ]);
+    identityRows.value = [...active.rows, ...done.rows];
+  } catch {
+    // 身份缓存失败不阻塞主流程（下次 tasks 事件再补）。
+  }
 }
 
-export function pauseTask(id: string): void {
-  const t = taskState.tasks[id];
-  if (!t) return;
-  for (const x of targetsOf(t)) {
-    if (x.status === "downloading" || x.status === "queued") {
-      x.status = "paused";
-      x.speed = 0;
+export function scheduleIdentityRefresh(): void {
+  window.clearTimeout(identityTimer);
+  identityTimer = window.setTimeout(() => void refreshIdentity(), 300);
+}
+
+// 显式用户意图（搜索/筛选/排序/切表）→ 立即重拉。
+watch([search, statusFilter, sortKey, sortDir, completedTable], () => {
+  void refreshTasks();
+});
+
+// ---------- 事件 patch（rAF 合并；seq 丢弃乱序；阶段迁移才重拉） ----------
+
+const lastSeq = new Map<string, number>();
+const lastStage = new Map<string, string>();
+const pendingPatches = new Map<string, UiProgressEvent>();
+let patchRaf = 0;
+
+function onProgress(ev: UiProgressEvent): void {
+  const prev = lastSeq.get(ev.task_id) ?? -1;
+  if (ev.seq !== 0 && ev.seq <= prev) return;
+  lastSeq.set(ev.task_id, ev.seq);
+  pendingPatches.set(ev.task_id, ev);
+  const stageChanged = lastStage.get(ev.task_id) !== ev.stage;
+  lastStage.set(ev.task_id, ev.stage);
+  // 阶段迁移（merge/completed/paused/…）→ 重拉权威行（status_text/tone 由后端投影）。
+  if (stageChanged && ev.stage !== "download") scheduleRefresh();
+  if (!patchRaf) patchRaf = requestAnimationFrame(flushPatches);
+}
+
+/** 只刷数值/展示字符串（后端已投影），不动行序、不重播动画。 */
+function flushPatches(): void {
+  patchRaf = 0;
+  for (const [id, ev] of pendingPatches) {
+    const row = taskState.rows[id];
+    if (!row) continue;
+    const v = ev.view;
+    row.percent = v.percent;
+    row.percent_text = v.percent_text;
+    row.downloaded_bytes = v.downloaded_bytes;
+    row.downloaded_text = v.downloaded_text;
+    row.total_bytes = v.total_bytes;
+    row.total_text = v.total_text;
+    row.speed_bps = v.speed_bps;
+    row.speed_text = v.speed_text;
+  }
+  pendingPatches.clear();
+}
+
+function onBatch(ev: UiBatchEvent): void {
+  const info: BatchInfo = taskState.batches[ev.batch_id] ?? {
+    batchId: ev.batch_id, listName: null, progress: ev.progress, finished: false,
+  };
+  info.progress = ev.progress;
+  if (ev.list_name) info.listName = ev.list_name;
+  if (ev.kind === "summary") {
+    if (!info.finished) pushToast("info", "批量下载结束", ev.progress.summary_text);
+    info.finished = true;
+    scheduleRefresh();
+    scheduleIdentityRefresh();
+  } else if (ev.kind === "item-finished") {
+    scheduleRefresh();
+    scheduleIdentityRefresh();
+  }
+  taskState.batches[ev.batch_id] = info;
+}
+
+function onTasksChanged(ev: TasksChangedEvent): void {
+  scheduleRefresh();
+  scheduleIdentityRefresh();
+  if (ev.reason === "failed" && ev.message) {
+    pushToast("error", "下载失败", ev.message);
+  } else if (ev.reason === "finished") {
+    const title =
+      (ev.task_id ? taskState.rows[ev.task_id]?.title : undefined) ??
+      identityRows.value.find((r) => r.task_id === ev.task_id)?.title;
+    pushToast("success", "下载完成", title);
+  } else if (ev.reason === "batch-failed") {
+    pushToast("error", "批量下载失败", ev.message ?? undefined);
+  }
+}
+
+// ---------- 控制（进程级全局语义；UI 明示「全部」） ----------
+
+export async function controlAll(
+  action: "pause" | "resume" | "cancel",
+  scope: ControlScope = { scope: "all" },
+): Promise<void> {
+  try {
+    const result = await invoke<ControlResult>(action, { request: { scope } });
+    const label =
+      action === "pause" ? "已暂停全部运行任务" :
+      action === "resume" ? "已恢复全部任务" : "已取消全部运行任务";
+    pushToast("info", label, result.note ?? undefined);
+    scheduleRefresh();
+    scheduleIdentityRefresh();
+  } catch (error) {
+    pushToast("error", "控制失败", asCommandError(error).message);
+  }
+}
+
+// ---------- 清理 / 重试 / 打开路径 ----------
+
+export async function cleanTasks(ids: string[]): Promise<void> {
+  try {
+    const result = await invoke<CleanResult>("tasks_clean", { request: { task_ids: ids } });
+    if (result.failed.length > 0 || result.errors.length > 0) {
+      const detail = [...result.failed.map((f) => f.message), ...result.errors].join("；");
+      pushToast("error", `已删除 ${result.removed} 条，${result.failed.length} 条失败`, detail);
+    } else {
+      pushToast("info", `已删除 ${result.removed} 条记录`, "不会删除已下载的文件");
     }
+    scheduleRefresh();
+    scheduleIdentityRefresh();
+  } catch (error) {
+    pushToast("error", "删除失败", asCommandError(error).message);
   }
-  if (t.kind === "batch") aggregateBatch(t);
 }
 
-export function resumeTask(id: string): void {
-  const t = taskState.tasks[id];
-  if (!t) return;
-  for (const x of targetsOf(t)) {
-    if (x.status === "paused") x.status = "queued";
+export async function retryTask(id: string): Promise<void> {
+  try {
+    await invoke("tasks_retry", { request: { task_id: id } });
+    pushToast("info", "已重新加入队列");
+    scheduleRefresh();
+    scheduleIdentityRefresh();
+  } catch (error) {
+    pushToast("error", "重试失败", asCommandError(error).message);
   }
-  if (t.kind === "batch") aggregateBatch(t);
 }
 
-export function cancelTask(id: string): void {
-  const t = taskState.tasks[id];
-  if (!t) return;
-  for (const c of targetsOf(t)) delete taskState.tasks[c.id];
-  delete taskState.tasks[id];
-  pushToast("info", "已取消", t.title);
-}
-
-export function retryTask(id: string): void {
-  const t = taskState.tasks[id];
-  if (!t || t.status !== "failed") return;
-  t.status = "queued";
-  t.failReason = undefined;
-  t.autoRetryIn = null;
-  t.speed = 0;
-}
-
-export function redownloadTask(id: string): void {
-  const t = taskState.tasks[id];
-  if (!t) return;
-  t.status = "queued";
-  t.downloaded = 0;
-  t.completedAt = null;
-  t.mergeProgress = 0;
-  t.speed = 0;
-  pushToast("info", "已重新加入队列", t.title);
-}
-
-export function removeTasks(ids: string[]): void {
-  let n = 0;
-  for (const id of ids) {
-    const t = taskState.tasks[id];
-    if (!t) continue;
-    for (const c of targetsOf(t)) {
-      if (taskState.tasks[c.id]) {
-        delete taskState.tasks[c.id];
-        n++;
-      }
-    }
-    delete taskState.tasks[id];
-    n++;
+export async function openPath(path: string, reveal = false): Promise<void> {
+  if (!isTauri) {
+    pushToast("info", "打开路径", "浏览器演示：需在桌面端调用系统打开");
+    return;
   }
-  pushToast("info", `已删除 ${n} 条记录`, "演示：不会删除真实文件");
+  if (!path) {
+    pushToast("info", "暂无可用路径");
+    return;
+  }
+  try {
+    await invoke("open_path", { request: { path, reveal } });
+  } catch (error) {
+    pushToast("error", "打开失败", asCommandError(error).message);
+  }
 }
 
-export function resetDemo(): void {
-  taskState.tasks = buildTaskFixtures();
+/** 演示专用：重置夹具数据（真 IPC 模式不暴露）。 */
+export async function resetDemo(): Promise<void> {
+  if (isTauri) return;
+  await invoke("demo_reset");
+  await refreshTasks();
+  await refreshIdentity();
   pushToast("info", "演示数据已重置");
 }
 
-// ---------- 入队 API（下载页调用） ----------
+// ---------- 初始化（App onMounted 调用一次） ----------
 
-export interface EnqueueInput {
-  bvid: string;
-  title: string;
-  up: string;
-  coverSeed: string;
-  duration: number;
-  qn: number;
-  qnName: string;
-  codec: string;
-  container: string;
-  total: number;
-  dir: string;
-  filename: string;
-  parentId?: string;
-}
-
-export function addTask(input: EnqueueInput): Task {
-  const id = `t-${++taskState.seq}`;
-  const t: Task = {
-    id,
-    kind: "single",
-    status: "queued",
-    downloaded: 0,
-    speed: 0,
-    baseSpeed: (4 + Math.random() * 8) * MiB,
-    retries: 0,
-    createdAt: Date.now(),
-    completedAt: null,
-    parentId: input.parentId ?? null,
-    childIds: [],
-    mergeProgress: 0,
-    ...input,
-  };
-  taskState.tasks[id] = t;
-  return t;
-}
-
-export function addBatch(listTitle: string, inputs: EnqueueInput[]): Task {
-  const id = `batch-${++taskState.seq}`;
-  const parent: Task = {
-    id,
-    kind: "batch",
-    bvid: "",
-    title: listTitle,
-    up: `${inputs.length} 个视频`,
-    coverSeed: listTitle,
-    duration: 0,
-    status: "queued",
-    downloaded: 0,
-    total: null,
-    speed: 0,
-    baseSpeed: 0,
-    qn: 0,
-    qnName: "多档位",
-    codec: "—",
-    container: "mp4",
-    dir: settings.outDir,
-    filename: listTitle,
-    retries: 0,
-    createdAt: Date.now(),
-    completedAt: null,
-    parentId: null,
-    childIds: [],
-    mergeProgress: 0,
-  };
-  taskState.tasks[id] = parent;
-  for (const inp of inputs) {
-    const c = addTask({ ...inp, parentId: id });
-    parent.childIds.push(c.id);
-  }
-  aggregateBatch(parent);
-  return parent;
-}
-
-/** 重复下载检测：同 BV 且非失败任务存在 → ask/skip/continue（stanzhai 规则）。 */
-export function findDuplicate(bvid: string): Task | undefined {
-  return leafTasks.value.find((t) => t.bvid === bvid && t.status !== "failed");
-}
-
-/** 已下载档位检测：同 BV 同 qn 已完成 → 单选卡置灰。 */
-export function isTierDownloaded(bvid: string, qn: number): boolean {
-  return leafTasks.value.some((t) => t.bvid === bvid && t.qn === qn && t.status === "completed");
-}
-
-// ---------- 夹具引擎 ----------
-
-let engineTimer: number | undefined;
-
-export function startEngine(): void {
-  if (engineTimer !== undefined || demoStatic) return;
-  engineTimer = window.setInterval(tick, TICK_MS);
-}
-
-function tick(): void {
-  const now = Date.now();
-  let active = activeCount.value;
-  // 队列调度：并发槽位空出时按创建顺序启动排队任务。
-  const queued = leafTasks.value.filter((t) => t.status === "queued").sort((a, b) => a.createdAt - b.createdAt);
-  for (const t of queued) {
-    if (active >= settings.concurrency) break;
-    t.status = "downloading";
-    t.speed = t.baseSpeed;
-    active++;
-  }
-  for (const t of allTasks.value) {
-    if (t.kind !== "single") continue;
-    if (t.status === "downloading") {
-      const inst = t.baseSpeed * (0.8 + Math.random() * 0.4);
-      t.speed = t.speed * 0.6 + inst * 0.4; // EMA 平滑，防 2Hz 闪烁
-      t.downloaded += t.speed * (TICK_MS / 1000);
-      if (t.scriptFail && t.retries === 0 && t.total != null && t.downloaded >= t.total * 0.7) {
-        t.scriptFail = false;
-        t.status = "failed";
-        t.speed = 0;
-        t.failReason = "网络错误：CDN 连接超时";
-        t.autoRetryIn = 8;
-        pushToast("error", "下载失败", `${t.title}：网络错误，8 秒后自动重试`);
-        continue;
-      }
-      const cap = t.total ?? 96 * MiB; // 未知总量：夹具到 96MiB 封顶进入合成
-      if (t.downloaded >= cap) {
-        t.downloaded = t.total ?? cap;
-        t.status = "merging";
-        t.mergeProgress = 0;
-        t.speed = 0;
-      }
-    } else if (t.status === "merging") {
-      t.mergeProgress = Math.min(100, t.mergeProgress + 14);
-      if (t.mergeProgress >= 100) {
-        t.status = "completed";
-        t.completedAt = now;
-        pushToast("success", "下载完成", t.title);
-      }
-    } else if (t.status === "failed" && t.autoRetryIn != null) {
-      t.autoRetryIn -= TICK_MS / 1000;
-      if (t.autoRetryIn <= 0) {
-        t.autoRetryIn = null;
-        t.failReason = undefined;
-        t.status = "queued";
-        t.retries++;
-        pushToast("info", "自动重试", `${t.title}（第 ${t.retries} 次）`);
-      }
-    }
-  }
-  for (const t of allTasks.value) {
-    if (t.kind === "batch") aggregateBatch(t);
-  }
-}
-
-/** 批量组聚合（真实项目在 ui-logic::progress；demo 等价子集）。 */
-export function aggregateBatch(p: Task): void {
-  const cs = childrenOf(p);
-  if (cs.length === 0) return;
-  p.downloaded = cs.reduce((s, c) => s + c.downloaded, 0);
-  p.total = cs.every((c) => c.total != null) ? cs.reduce((s, c) => s + (c.total ?? 0), 0) : null;
-  p.speed = cs.reduce((s, c) => s + (c.status === "downloading" ? c.speed : 0), 0);
-  const has = (st: TaskStatus) => cs.some((c) => c.status === st);
-  p.status = has("downloading") ? "downloading" : has("merging") ? "merging" : has("queued") ? "queued" : has("failed") ? "failed" : has("paused") ? "paused" : "completed";
-  p.completedAt = p.status === "completed" ? (p.completedAt ?? Date.now()) : null;
+let initialized = false;
+export async function initTasksStore(): Promise<void> {
+  if (initialized) return;
+  initialized = true;
+  await listen<UiProgressEvent>("progress", onProgress);
+  await listen<UiBatchEvent>("batch", onBatch);
+  await listen<TasksChangedEvent>("tasks", onTasksChanged);
+  if (!isTauri) await invoke("demo_snapshot");
+  await refreshTasks();
+  await refreshIdentity();
 }

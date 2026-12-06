@@ -1,43 +1,81 @@
 <script setup lang="ts">
-// 设置页（demo 简版）：分组卡 + 行（标题/说明/右控件），15–20 行（stanzhai 版式、BiliDesk 行数）。
-// 主题/动画三态是真切换（stores/theme.ts）；其余为夹具值，即时生效不落盘（G4 接 config_set）。
-import { computed } from "vue";
-import { NButton, NInput, NInputNumber, NPopover, NRadio, NRadioGroup, NSelect, NSwitch, NTag } from "naive-ui";
+// 设置页：config_show 渲染 9 键 + 来源（file/default），config_set 落盘（下次启动生效），
+// pick_dir 原生选目录，open_path 打开数据目录。主题/动画三态真切换（v1 localStorage 记忆）。
+// 命名模板/并发/分层/跳过已完成为会话级下载默认（随入队 opts 发送；后端 config 无这些键）。
+// 每行给来源标签 + 重置（value=null 回默认）；文本/数字输入失焦/回车才提交（防抖落盘）。
+import { computed, ref, watch } from "vue";
+import { NButton, NInput, NInputNumber, NPopover, NRadio, NRadioGroup, NSelect, NSwitch, NTag, NTooltip } from "naive-ui";
 import Icon from "../components/Icon.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
-import { account, logout } from "../stores/account";
-import { DEFAULT_OUT_DIR, presetDirs, settings } from "../stores/settings";
+import { isTauri } from "../ipc/client";
+import { account, logout, refreshCredentials } from "../stores/account";
+import {
+  configState, limitMiB, outDir, pickDirectory, presetDirs, session, setConfig,
+} from "../stores/settings";
+import { openPath } from "../stores/tasks";
 import { motionMode, setMotion } from "../stores/theme";
 import { loginOpen, setOverlay } from "../stores/ui";
-import { pushToast } from "../stores/toast";
-import { renderName, today } from "../utils/format";
+import { AUDIO_OPTIONS, CODEC_OPTIONS, QN_OPTIONS } from "../utils/status";
 import type { MotionMode } from "../styles/tokens";
+import { demoToday, renderDemoName } from "../demo/format";
 
-const namePreview = computed(
-  () =>
-    renderName(settings.nameTemplate, {
-      title: "城市夜景延时摄影合集",
-      up: "影像记录者",
-      qn: "1080P",
-      bv: "BV1demo001",
-      p: 1,
-      date: today(),
-    }) + ".mp4",
-);
+// ---------- 文本/数字草稿（失焦/回车提交） ----------
+
+const limitDraft = ref(limitMiB.value);
+watch(limitMiB, (v) => { limitDraft.value = v; });
+function commitLimit(): void {
+  const mib = Math.max(0, limitDraft.value || 0);
+  void setConfig("limit_rate", mib === 0 ? 0 : Math.round(mib * 1024 * 1024));
+}
+
+// 「自定义」是本地交互态（URL 提交前不落盘）；配置行变化后交还派生值。
+const proxyChoice = ref<"none" | "system" | "custom" | null>(null);
+const proxyMode = computed<"none" | "system" | "custom">({
+  get: () => {
+    if (proxyChoice.value) return proxyChoice.value;
+    const v = configState.rows.proxy?.value;
+    return v === "system" ? "system" : v === "none" || v == null ? "none" : "custom";
+  },
+  set: (m) => {
+    proxyChoice.value = m;
+    if (m === "none" || m === "system") void setConfig("proxy", m);
+  },
+});
+const proxyUrlDraft = ref("");
+watch(() => configState.rows.proxy?.value, (v) => {
+  proxyChoice.value = null;
+  if (typeof v === "string" && v !== "none" && v !== "system") proxyUrlDraft.value = v;
+}, { immediate: true });
+function commitProxyUrl(): void {
+  const url = proxyUrlDraft.value.trim();
+  if (url) void setConfig("proxy", url);
+}
+
+const ffmpegDraft = ref("");
+watch(() => configState.rows.ffmpeg_path?.value, (v) => {
+  ffmpegDraft.value = typeof v === "string" ? v : "";
+}, { immediate: true });
+function commitFfmpeg(): void {
+  const path = ffmpegDraft.value.trim();
+  void setConfig("ffmpeg_path", path || null);
+}
+
+const qnModel = computed<string>({
+  get: () => {
+    const v = configState.rows.qn?.value;
+    return typeof v === "number" ? String(v) : "auto";
+  },
+  set: (v) => void setConfig("qn", v === "auto" ? null : Number(v)),
+});
+const qnOptions = [{ value: "auto", label: "自动（最高可用）" }, ...QN_OPTIONS.map((q) => ({ value: String(q.value), label: q.label }))];
 
 const conflictOptions = [
-  { label: "每次询问", value: "ask" },
-  { label: "跳过", value: "skip" },
-  { label: "继续（追加）", value: "continue" },
+  { label: "保留两者（自动加 (n)）", value: "rename" },
+  { label: "覆盖", value: "overwrite" },
 ];
 const credentialOptions = [
-  { label: "本地文件", value: "file" },
+  { label: "本地加密文件", value: "file" },
   { label: "系统钥匙串", value: "keyring" },
-];
-const ffmpegOptions = [
-  { label: "内置（bundled）", value: "bundled" },
-  { label: "系统 PATH", value: "path" },
-  { label: "自定义路径", value: "custom" },
 ];
 
 const motionOptions: { value: MotionMode; label: string }[] = [
@@ -46,8 +84,26 @@ const motionOptions: { value: MotionMode; label: string }[] = [
   { value: "off", label: "关" },
 ];
 
-function openDir(): void {
-  pushToast("info", "打开目录", "浏览器演示：需在桌面端调用系统打开");
+/** 命名预览仅演示模式（真实文件名由后端渲染）。 */
+const namePreview = computed(() => {
+  if (isTauri) return "";
+  return renderDemoName(session.nameTemplate, {
+    title: "城市夜景延时摄影合集", owner: "影像记录者", qn: 80,
+    bvid: "BV1demo001", date: demoToday(), task_id: "t-demo",
+  }) + ".mp4";
+});
+
+// ---------- 目录 ----------
+
+async function changeDir(): Promise<void> {
+  const path = await pickDirectory();
+  if (path) await setConfig("output_dir", path);
+}
+
+function sourceTag(key: string): { text: string; type: "info" | "default" } {
+  return configState.rows[key]?.source === "file"
+    ? { text: "已配置", type: "info" }
+    : { text: "默认", type: "default" };
 }
 </script>
 
@@ -56,7 +112,9 @@ function openDir(): void {
     <header class="page-head">
       <div>
         <h1 class="page-title">设置</h1>
-        <p class="page-sub">分组卡片 · 即时生效（演示不落盘）· 主题与动画为真实切换</p>
+        <p class="page-sub">
+          {{ isTauri ? "配置落盘 · 下次启动生效（输出目录随每次入队即时生效）· 主题/动画本地记忆" : "浏览器演示 · 配置不落盘 · 主题与动画为真实切换" }}
+        </p>
       </div>
     </header>
 
@@ -65,13 +123,13 @@ function openDir(): void {
       <h2 class="s-group-title"><Icon name="download" :size="14" />下载</h2>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">输出目录</div>
-          <div class="s-desc">只影响以后下载的视频，不搬走已下载的成品文件。</div>
-          <code class="s-path">{{ settings.outDir }}</code>
+          <div class="s-title">输出目录 <NTag size="small" :bordered="false" :type="sourceTag('output_dir').type">{{ sourceTag('output_dir').text }}</NTag></div>
+          <div class="s-desc">只影响以后下载的视频，不搬走已下载的成品文件；随每次入队 opts 即时生效。</div>
+          <code class="s-path">{{ outDir || "（读取中…）" }}</code>
         </div>
         <div class="s-control s-control-row">
-          <NButton size="small" quaternary @click="openDir">打开</NButton>
-          <NPopover trigger="click" placement="bottom-end" @update:show="(v: boolean) => setOverlay('s-dir', v)">
+          <NButton size="small" quaternary @click="openPath(outDir)">打开</NButton>
+          <NPopover v-if="!isTauri" trigger="click" placement="bottom-end" @update:show="(v: boolean) => setOverlay('s-dir', v)">
             <template #trigger><NButton size="small" quaternary>更改</NButton></template>
             <div class="dir-pop">
               <NButton
@@ -80,67 +138,77 @@ function openDir(): void {
                 quaternary
                 size="small"
                 block
-                :class="['dir-option', { active: d === settings.outDir }]"
-                @click="settings.outDir = d"
+                :class="['dir-option', { active: d === outDir }]"
+                @click="setConfig('output_dir', d)"
               >
                 {{ d }}
               </NButton>
             </div>
           </NPopover>
-          <NButton size="small" quaternary @click="settings.outDir = DEFAULT_OUT_DIR">恢复默认</NButton>
+          <NButton v-else size="small" quaternary @click="changeDir">更改</NButton>
+          <NButton size="small" quaternary :disabled="configState.rows.output_dir?.source !== 'file'" @click="setConfig('output_dir', null)">恢复默认</NButton>
         </div>
       </div>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">命名模板</div>
-          <div class="s-desc">变量：{title} {up} {qn} {bv} {p} {date}；非法字符自动清洗。</div>
-          <code class="s-path s-preview">{{ namePreview }}</code>
+          <div class="s-title">命名模板 <NTag size="small" :bordered="false">会话默认</NTag></div>
+          <div class="s-desc">变量：{title} {owner} {qn} {date} {bvid} {task_id}；随每次入队发送，非法占位符后端会拒绝。</div>
+          <code v-if="!isTauri" class="s-path s-preview">{{ namePreview }}</code>
         </div>
-        <div class="s-control"><NInput v-model:value="settings.nameTemplate" size="small" class="s-input" aria-label="命名模板" /></div>
+        <div class="s-control"><NInput v-model:value="session.nameTemplate" size="small" class="s-input" aria-label="命名模板" /></div>
       </div>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">按列表建子目录</div>
+          <div class="s-title">按列表建子目录 <NTag size="small" :bordered="false">会话默认</NTag></div>
           <div class="s-desc">批量下载时在输出目录下建列表同名子目录。</div>
         </div>
-        <div class="s-control"><NSwitch v-model:value="settings.listSubdir" size="small" aria-label="按列表建子目录" /></div>
+        <div class="s-control"><NSwitch v-model:value="session.listSubdir" size="small" aria-label="按列表建子目录" /></div>
       </div>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">按 UP 主建子目录</div>
-          <div class="s-desc">单视频下载时按 UP 主名分层。</div>
+          <div class="s-title">按 UP 主建子目录 <NTag size="small" :bordered="false">会话默认</NTag></div>
+          <div class="s-desc">批量下载时按 UP 主名分层。</div>
         </div>
-        <div class="s-control"><NSwitch v-model:value="settings.ownerSubdir" size="small" aria-label="按 UP 主建子目录" /></div>
+        <div class="s-control"><NSwitch v-model:value="session.ownerSubdir" size="small" aria-label="按 UP 主建子目录" /></div>
       </div>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">同时下载数（并发）</div>
-          <div class="s-desc">队列按创建顺序补位；1–5。</div>
+          <div class="s-title">批量并发 <NTag size="small" :bordered="false">会话默认</NTag></div>
+          <div class="s-desc">1–3（driver 风控保守上限）；随批量入队 opts 发送。</div>
         </div>
-        <div class="s-control"><NInputNumber v-model:value="settings.concurrency" size="small" :min="1" :max="5" class="s-num" aria-label="并发数" /></div>
+        <div class="s-control"><NInputNumber v-model:value="session.concurrency" size="small" :min="1" :max="3" class="s-num" aria-label="批量并发" /></div>
       </div>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">全局限速</div>
-          <div class="s-desc">0 = 不限速；单位 MiB/s。</div>
+          <div class="s-title">全局限速 <NTag size="small" :bordered="false" :type="sourceTag('limit_rate').type">{{ sourceTag('limit_rate').text }}</NTag></div>
+          <div class="s-desc">0 = 不限速；单位 MiB/s（后端按 B/s 落盘）。下次启动生效。</div>
         </div>
-        <div class="s-control"><NInputNumber v-model:value="settings.speedLimit" size="small" :min="0" :max="100" class="s-num" aria-label="全局限速" /></div>
-      </div>
-      <div class="s-row">
-        <div class="s-info">
-          <div class="s-title">重复下载策略</div>
-          <div class="s-desc">检测到同视频已在任务列表时的默认行为。</div>
-        </div>
-        <div class="s-control">
-          <NSelect v-model:value="settings.onConflict" size="small" :options="conflictOptions" class="s-select" aria-label="重复下载策略" @update:show="(v: boolean) => setOverlay('s-conflict', v)" />
+        <div class="s-control s-control-row">
+          <NInputNumber v-model:value="limitDraft" size="small" :min="0" :max="100" class="s-num" aria-label="全局限速" @blur="commitLimit" />
+          <NButton size="small" quaternary :disabled="configState.rows.limit_rate?.source !== 'file'" @click="setConfig('limit_rate', null)">重置</NButton>
         </div>
       </div>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">批量跳过已完成</div>
-          <div class="s-desc">批量清单中已下载的条目默认不勾选。</div>
+          <div class="s-title">重名策略 <NTag size="small" :bordered="false" :type="sourceTag('on_conflict').type">{{ sourceTag('on_conflict').text }}</NTag></div>
+          <div class="s-desc">交付文件重名时的处理（后端 rename/overwrite）。</div>
         </div>
-        <div class="s-control"><NSwitch v-model:value="settings.skipCompleted" size="small" aria-label="批量跳过已完成" /></div>
+        <div class="s-control s-control-row">
+          <NSelect
+            :value="(configState.rows.on_conflict?.value as string) ?? 'rename'"
+            size="small" :options="conflictOptions" class="s-select" aria-label="重名策略"
+            @update:value="(v: string) => setConfig('on_conflict', v)"
+            @update:show="(v: boolean) => setOverlay('s-conflict', v)"
+          />
+          <NButton size="small" quaternary :disabled="configState.rows.on_conflict?.source !== 'file'" @click="setConfig('on_conflict', null)">重置</NButton>
+        </div>
+      </div>
+      <div class="s-row">
+        <div class="s-info">
+          <div class="s-title">批量跳过已完成 <NTag size="small" :bordered="false">会话默认</NTag></div>
+          <div class="s-desc">批量清单中已下载的条目默认不勾选（后端 skip_completed 同语义）。</div>
+        </div>
+        <div class="s-control"><NSwitch v-model:value="session.skipCompleted" size="small" aria-label="批量跳过已完成" /></div>
       </div>
     </div>
 
@@ -149,12 +217,12 @@ function openDir(): void {
       <h2 class="s-group-title"><Icon name="globe" :size="14" />网络</h2>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">代理模式</div>
-          <div class="s-desc">直连 / 系统代理 / 自定义。</div>
+          <div class="s-title">代理模式 <NTag size="small" :bordered="false" :type="sourceTag('proxy').type">{{ sourceTag('proxy').text }}</NTag></div>
+          <div class="s-desc">直连 / 系统代理 / 自定义 URL。下次启动生效。</div>
         </div>
         <div class="s-control">
-          <NRadioGroup v-model:value="settings.proxyMode" size="small" aria-label="代理模式">
-            <NRadio value="direct">直连</NRadio>
+          <NRadioGroup v-model:value="proxyMode" size="small" aria-label="代理模式">
+            <NRadio value="none">直连</NRadio>
             <NRadio value="system">系统代理</NRadio>
             <NRadio value="custom">自定义</NRadio>
           </NRadioGroup>
@@ -163,10 +231,64 @@ function openDir(): void {
       <div class="s-row">
         <div class="s-info">
           <div class="s-title">自定义代理地址</div>
-          <div class="s-desc">例：http://127.0.0.1:7890（仅自定义模式生效）。</div>
+          <div class="s-desc">例：http://127.0.0.1:7890 或 socks5://host:port（仅自定义模式生效）。</div>
         </div>
-        <div class="s-control">
-          <NInput v-model:value="settings.proxyUrl" size="small" :disabled="settings.proxyMode !== 'custom'" placeholder="http://host:port" class="s-input" aria-label="自定义代理地址" />
+        <div class="s-control s-control-row">
+          <NInput
+            v-model:value="proxyUrlDraft"
+            size="small"
+            :disabled="proxyMode !== 'custom'"
+            placeholder="http://host:port"
+            class="s-input"
+            aria-label="自定义代理地址"
+            @change="commitProxyUrl"
+          />
+          <NButton size="small" quaternary :disabled="configState.rows.proxy?.source !== 'file'" @click="setConfig('proxy', null)">重置</NButton>
+        </div>
+      </div>
+    </div>
+
+    <!-- 画质偏好（全局默认） -->
+    <div class="card s-group">
+      <h2 class="s-group-title"><Icon name="film" :size="14" />画质偏好（全局默认）</h2>
+      <div class="s-row">
+        <div class="s-info">
+          <div class="s-title">默认画质 <NTag size="small" :bordered="false" :type="sourceTag('qn').type">{{ sourceTag('qn').text }}</NTag></div>
+          <div class="s-desc">自动 = 最高可用；下载页手选偏好仅覆盖本次入队。下次启动生效。</div>
+        </div>
+        <div class="s-control s-control-row">
+          <NSelect v-model:value="qnModel" size="small" :options="qnOptions" class="s-select" aria-label="默认画质" @update:show="(v: boolean) => setOverlay('s-qn', v)" />
+          <NButton size="small" quaternary :disabled="configState.rows.qn?.source !== 'file'" @click="setConfig('qn', null)">重置</NButton>
+        </div>
+      </div>
+      <div class="s-row">
+        <div class="s-info">
+          <div class="s-title">默认编码 <NTag size="small" :bordered="false" :type="sourceTag('codec').type">{{ sourceTag('codec').text }}</NTag></div>
+          <div class="s-desc">auto = AV1 &gt; HEVC &gt; AVC。</div>
+        </div>
+        <div class="s-control s-control-row">
+          <NSelect
+            :value="(configState.rows.codec?.value as string) ?? 'auto'"
+            size="small" :options="CODEC_OPTIONS" class="s-select" aria-label="默认编码"
+            @update:value="(v: string) => setConfig('codec', v)"
+            @update:show="(v: boolean) => setOverlay('s-codec', v)"
+          />
+          <NButton size="small" quaternary :disabled="configState.rows.codec?.source !== 'file'" @click="setConfig('codec', null)">重置</NButton>
+        </div>
+      </div>
+      <div class="s-row">
+        <div class="s-info">
+          <div class="s-title">默认音质 <NTag size="small" :bordered="false" :type="sourceTag('audio').type">{{ sourceTag('audio').text }}</NTag></div>
+          <div class="s-desc">auto = Hi-Res &gt; 杜比 &gt; 常规最高。</div>
+        </div>
+        <div class="s-control s-control-row">
+          <NSelect
+            :value="(configState.rows.audio?.value as string) ?? 'auto'"
+            size="small" :options="AUDIO_OPTIONS" class="s-select" aria-label="默认音质"
+            @update:value="(v: string) => setConfig('audio', v)"
+            @update:show="(v: boolean) => setOverlay('s-audio', v)"
+          />
+          <NButton size="small" quaternary :disabled="configState.rows.audio?.source !== 'file'" @click="setConfig('audio', null)">重置</NButton>
         </div>
       </div>
     </div>
@@ -176,22 +298,35 @@ function openDir(): void {
       <h2 class="s-group-title"><Icon name="shield" :size="14" />凭证与登录</h2>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">凭证存储后端</div>
-          <div class="s-desc">file = 本地加密文件；keyring = 系统钥匙串。</div>
+          <div class="s-title">凭证存储后端 <NTag size="small" :bordered="false" :type="sourceTag('vault').type">{{ sourceTag('vault').text }}</NTag></div>
+          <div class="s-desc">file = 本地加密文件；keyring = 系统钥匙串。下次启动生效。</div>
         </div>
-        <div class="s-control">
-          <NSelect v-model:value="settings.credentialBackend" size="small" :options="credentialOptions" class="s-select" aria-label="凭证存储后端" @update:show="(v: boolean) => setOverlay('s-cred', v)" />
+        <div class="s-control s-control-row">
+          <NSelect
+            :value="(configState.rows.vault?.value as string) ?? 'file'"
+            size="small" :options="credentialOptions" class="s-select" aria-label="凭证存储后端"
+            @update:value="(v: string) => setConfig('vault', v)"
+            @update:show="(v: boolean) => setOverlay('s-cred', v)"
+          />
+          <NButton size="small" quaternary :disabled="configState.rows.vault?.source !== 'file'" @click="setConfig('vault', null)">重置</NButton>
         </div>
       </div>
       <div class="s-row">
         <div class="s-info">
           <div class="s-title">登录状态</div>
-          <div class="s-desc">{{ account.loggedIn ? `UID ${account.mid} · 大会员` : "匿名可用；登录解锁更高清晰度与个人列表。" }}</div>
+          <div class="s-desc">{{ account.loggedIn ? `UID ${account.mid ?? "—"}` : "匿名可用；登录解锁更高清晰度与个人列表。" }}</div>
         </div>
         <div class="s-control s-control-row">
           <NTag v-if="account.loggedIn" size="small" type="success" :bordered="false">{{ account.uname }}</NTag>
-          <NButton v-if="account.loggedIn" size="small" quaternary @click="logout">退出登录</NButton>
-          <NButton v-else size="small" type="primary" secondary @click="loginOpen = true">
+          <NButton v-if="account.loggedIn" size="small" quaternary @click="refreshCredentials">刷新凭证</NButton>
+          <!-- v-if 放在 Tooltip 外层：trigger 插槽必须恒有恰好一个子节点（vueuc follower）。 -->
+          <NTooltip v-if="account.loggedIn" trigger="hover" :disabled="!isTauri">
+            <template #trigger>
+              <NButton size="small" quaternary :disabled="isTauri" @click="logout">退出登录</NButton>
+            </template>
+            当前版本后端未提供退出登录命令；凭证文件位于数据目录
+          </NTooltip>
+          <NButton v-if="!account.loggedIn" size="small" type="primary" secondary @click="loginOpen = true">
             <template #icon><Icon name="qr" :size="14" /></template>
             登录
           </NButton>
@@ -204,21 +339,20 @@ function openDir(): void {
       <h2 class="s-group-title"><Icon name="drive" :size="14" />工具</h2>
       <div class="s-row">
         <div class="s-info">
-          <div class="s-title">ffmpeg 来源</div>
-          <div class="s-desc">合并音视频必需；缺失不阻塞启动，按指引安装。</div>
+          <div class="s-title">ffmpeg 路径 <NTag size="small" :bordered="false" :type="sourceTag('ffmpeg_path').type">{{ sourceTag('ffmpeg_path').text }}</NTag></div>
+          <div class="s-desc">合并音视频必需；留空自动探测（bundled → 系统 PATH）。自定义路径须为存在的文件，下次启动生效。</div>
+          <code class="s-path">{{ configState.rows.ffmpeg_path?.display ?? "自动探测（bundled → 系统 PATH）" }}</code>
         </div>
         <div class="s-control s-control-row">
-          <NTag size="small" type="success" :bordered="false">就绪（演示）</NTag>
-          <NSelect v-model:value="settings.ffmpegSource" size="small" :options="ffmpegOptions" class="s-select" aria-label="ffmpeg 来源" @update:show="(v: boolean) => setOverlay('s-ffmpeg', v)" />
-        </div>
-      </div>
-      <div class="s-row">
-        <div class="s-info">
-          <div class="s-title">ffmpeg 自定义路径</div>
-          <div class="s-desc">仅「自定义路径」模式生效；留空回退 bundled → PATH。</div>
-        </div>
-        <div class="s-control">
-          <NInput v-model:value="settings.ffmpegPath" size="small" :disabled="settings.ffmpegSource !== 'custom'" placeholder="C:\ffmpeg\bin\ffmpeg.exe" class="s-input" aria-label="ffmpeg 自定义路径" />
+          <NInput
+            v-model:value="ffmpegDraft"
+            size="small"
+            placeholder="C:\ffmpeg\bin\ffmpeg.exe"
+            class="s-input"
+            aria-label="ffmpeg 自定义路径"
+            @change="commitFfmpeg"
+          />
+          <NButton size="small" quaternary :disabled="configState.rows.ffmpeg_path?.source !== 'file'" @click="setConfig('ffmpeg_path', null)">恢复自动</NButton>
         </div>
       </div>
     </div>
@@ -229,7 +363,7 @@ function openDir(): void {
       <div class="s-row">
         <div class="s-info">
           <div class="s-title">主题</div>
-          <div class="s-desc">浅色 / 深色 / 跟随系统；与状态栏切换器同一状态。</div>
+          <div class="s-desc">浅色 / 深色 / 跟随系统；与状态栏切换器同一状态（本地记忆，后端 prefs 持久化后置）。</div>
         </div>
         <div class="s-control"><ThemeToggle /></div>
       </div>
@@ -252,9 +386,20 @@ function openDir(): void {
       <div class="s-row">
         <div class="s-info">
           <div class="s-title">bilidd</div>
-          <div class="s-desc">Rust B 站下载器 · Tauri 2 + Vue 3 + Naive UI · GUI 静态演示（夹具数据）。</div>
+          <div class="s-desc">Rust B 站下载器 · Tauri 2 + Vue 3 + Naive UI · {{ isTauri ? "真 IPC（ui-logic 权威投影）" : "浏览器演示（夹具降级）" }}。</div>
         </div>
-        <div class="s-control"><NTag size="small" :bordered="false" class="tabular">v0.1.0-demo</NTag></div>
+        <div class="s-control"><NTag size="small" :bordered="false" class="tabular">v0.1.0</NTag></div>
+      </div>
+      <div class="s-row">
+        <div class="s-info">
+          <div class="s-title">数据目录</div>
+          <div class="s-desc">任务库 / 凭证 / config.json 所在根目录。</div>
+          <code class="s-path">{{ configState.path?.data_dir ?? "（读取中…）" }}</code>
+          <code class="s-path">{{ configState.path?.config_path ?? "" }}</code>
+        </div>
+        <div class="s-control">
+          <NButton size="small" quaternary @click="openPath(configState.path?.data_dir ?? '')">打开数据目录</NButton>
+        </div>
       </div>
       <div class="s-row">
         <div class="s-info">
@@ -264,6 +409,8 @@ function openDir(): void {
         <div class="s-control"><NTag size="small" type="info" :bordered="false">B 站蓝 · 浅深双主题</NTag></div>
       </div>
     </div>
+
+    <p v-if="configState.error" class="field-error" role="alert">{{ configState.error }}</p>
   </section>
 </template>
 
@@ -311,6 +458,9 @@ function openDir(): void {
 }
 
 .s-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
@@ -350,7 +500,7 @@ function openDir(): void {
 }
 
 .s-select {
-  width: 170px;
+  width: 190px;
 }
 
 .s-num {

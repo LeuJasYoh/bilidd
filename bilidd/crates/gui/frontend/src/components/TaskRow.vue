@@ -1,58 +1,50 @@
 <script setup lang="ts">
-// 任务行（原生 tr + 令牌样式；行结构参考 stanzhai：封面/标题+UP/进度/大小/速度/140px状态列/操作）。
-// 状态→按钮映射：下载中→暂停/取消；暂停→恢复/取消；失败→重试/取消（原因可见）；
-// 合并中→取消；完成→打开文件/打开目录/重新下载；排队→取消。批量组行→整批控制。
-// 单元格值随 store 响应式刷新；行 DOM 由父级 keyed v-for 保持身份（不重建）。
+// 任务行：直渲后端 TaskRow（status_text/status_sub_text/tone/percent_text/downloaded_text/
+// total_text/speed_text/quality/container），前端不做格式化/状态文案等价实现。
+// 封面 cover_url 有则真图否则占位；完成时间由前端 Intl 渲染（设计 §2 分工）。
+// 状态→按钮映射；控制按钮为进程级全局语义（视图层弹「全部」确认）。
+// 行 DOM 由父级 keyed v-for 保持身份（不重建）；单元格值随 store 响应式刷新。
 import { computed } from "vue";
-import { NButton, NCheckbox, NProgress, NTag, NTooltip } from "naive-ui";
+import { NButton, NCheckbox, NTag, NTooltip } from "naive-ui";
 import CoverPlaceholder from "./CoverPlaceholder.vue";
 import Icon from "./Icon.vue";
-import { childrenOf, taskPercent, type Task } from "../stores/tasks";
-import { STATUS_META } from "../utils/status";
-import { formatBytes, formatClock, formatPercent, formatSpeed } from "../utils/format";
+import ProgressBar from "./ProgressBar.vue";
+import { isTauri } from "../ipc/client";
+import type { TaskRow } from "../ipc/types";
+import { toneVar } from "../utils/status";
+import { clockFromUnix } from "../utils/datetime";
 
-export type RowAction = "pause" | "resume" | "cancel" | "retry" | "open-file" | "open-dir" | "redownload" | "remove";
+export type RowAction =
+  | "pause" | "resume" | "cancel" | "retry"
+  | "open-file" | "open-dir" | "redownload" | "remove";
 
 const props = defineProps<{
-  task: Task;
-  isChild?: boolean;
+  task: TaskRow;
   checked?: boolean;
-  indeterminate?: boolean;
-  expanded?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "toggle-check", v: boolean): void;
-  (e: "toggle-expand"): void;
   (e: "action", kind: RowAction): void;
 }>();
 
-const meta = computed(() => STATUS_META[props.task.status]);
-const percent = computed(() => taskPercent(props.task));
-const percentText = computed(() => (percent.value == null ? "—" : formatPercent(percent.value)));
+const colorVar = computed(() => toneVar(props.task.tone));
 
 const sizeText = computed(() => {
   const t = props.task;
-  if (t.status === "completed") return formatBytes(t.total ?? t.downloaded);
-  return `${formatBytes(t.downloaded)} / ${formatBytes(t.total)}`;
+  if (t.status === "Completed") return t.total_text;
+  return `${t.downloaded_text} / ${t.total_text}`;
 });
 
-const speedText = computed(() => (props.task.status === "downloading" ? formatSpeed(props.task.speed) : "—"));
-
-const batchDone = computed(() => childrenOf(props.task).filter((c) => c.status === "completed").length);
-
-/** 状态列副文案：失败原因/自动重试倒计时/阶段/完成时间。 */
+/** 状态列副文案：后端 status_sub_text 优先；完成行补本地完成时间（Intl）。 */
 const statusSub = computed(() => {
   const t = props.task;
-  if (t.status === "failed") {
-    if (t.autoRetryIn != null) return { text: `自动重试 ${Math.max(1, Math.ceil(t.autoRetryIn))}s`, tone: "retry" as const };
-    return { text: t.failReason ?? "下载失败", tone: "reason" as const };
+  if (t.status_sub_text) {
+    return { text: t.status_sub_text, reason: t.status === "Failed" };
   }
-  if (t.status === "merging") return { text: "正在合成音视频", tone: "plain" as const };
-  if (t.status === "paused") return { text: "断点已保留", tone: "plain" as const };
-  if (t.status === "queued") return { text: "等待并发槽位", tone: "plain" as const };
-  if (t.status === "completed" && t.completedAt) return { text: formatClock(t.completedAt), tone: "plain" as const };
-  if (t.status === "downloading" && t.total == null) return { text: "总量未知", tone: "plain" as const };
+  if (t.status === "Completed" && t.finished_at != null) {
+    return { text: clockFromUnix(t.finished_at), reason: false };
+  }
   return null;
 });
 
@@ -60,121 +52,112 @@ interface ActionDef {
   kind: RowAction;
   icon: string;
   label: string;
+  disabled?: boolean;
 }
 
-/** 状态→操作按钮（含批量组整批语义）。 */
+/** 状态→操作按钮（控制类为全局语义，视图层确认时明示）。 */
 const actions = computed<ActionDef[]>(() => {
   const t = props.task;
-  const cancel: ActionDef = { kind: "cancel", icon: "x", label: t.kind === "batch" ? "取消整批" : "取消" };
-  if (t.kind === "batch") {
-    if (t.status === "completed") {
-      return [
-        { kind: "open-dir", icon: "folder", label: "打开目录" },
-        { kind: "remove", icon: "trash", label: "删除记录" },
-      ];
-    }
-    if (t.status === "paused") return [{ kind: "resume", icon: "play", label: "恢复整批" }, cancel];
-    if (t.status === "failed") return [{ kind: "retry", icon: "retry", label: "重试失败项" }, cancel];
-    return [{ kind: "pause", icon: "pause", label: "暂停整批" }, cancel];
-  }
+  const cancel: ActionDef = { kind: "cancel", icon: "x", label: "取消（全部运行任务）" };
   switch (t.status) {
-    case "downloading":
-      return [{ kind: "pause", icon: "pause", label: "暂停" }, cancel];
-    case "paused":
-      return [{ kind: "resume", icon: "play", label: "恢复" }, cancel];
-    case "failed":
+    case "Downloading":
+    case "Parsing":
+    case "Queued":
+      return [{ kind: "pause", icon: "pause", label: "暂停（全部运行任务）" }, cancel];
+    case "Paused":
+      return [{ kind: "resume", icon: "play", label: "恢复（全部任务）" }, cancel];
+    case "Failed":
       return [{ kind: "retry", icon: "retry", label: "重试" }, cancel];
-    case "merging":
+    case "Merging":
       return [cancel];
-    case "completed":
+    case "Completed":
       return [
-        { kind: "open-file", icon: "file", label: "打开文件" },
-        { kind: "open-dir", icon: "folder", label: "打开目录" },
+        {
+          kind: "open-file", icon: "file", label: "打开文件",
+          // 后端 v1 TaskRow 未携带交付路径 → 真 IPC 模式禁用并说明。
+          disabled: isTauri,
+        },
+        { kind: "open-dir", icon: "folder", label: "打开输出目录" },
         { kind: "redownload", icon: "retry", label: "重新下载" },
+        { kind: "remove", icon: "trash", label: "删除记录" },
       ];
     default:
       return [cancel];
   }
 });
+
+const openFileTip = computed(() =>
+  isTauri ? "当前版本后端未返回交付文件路径，可用「打开输出目录」定位" : "浏览器演示：需在桌面端调用系统打开",
+);
 </script>
 
 <template>
-  <tr :class="['task-row', { 'task-row--child': isChild, 'task-row--checked': checked }]" :data-status="task.status">
+  <tr :class="['task-row', { 'task-row--checked': checked }]" :data-status="task.status">
     <td class="col-check">
       <NCheckbox
         :checked="checked"
-        :indeterminate="indeterminate"
         :aria-label="`选择 ${task.title}`"
         @update:checked="(v: boolean) => emit('toggle-check', v)"
         @click.stop
       />
     </td>
     <td class="col-cover">
-      <CoverPlaceholder :seed="task.coverSeed" :duration="task.kind === 'batch' ? 0 : task.duration" :w="72" :h="60" />
+      <CoverPlaceholder :seed="task.task_id" :src="task.cover_url" :w="72" :h="60" />
     </td>
     <td class="col-title">
       <div class="title-line">
-        <button
-          v-if="task.kind === 'batch'"
-          type="button"
-          class="expand-btn"
-          :aria-expanded="expanded"
-          :aria-label="expanded ? '收起批量组' : '展开批量组'"
-          @click="emit('toggle-expand')"
-        >
-          <Icon :name="expanded ? 'chevron-down' : 'chevron-right'" :size="14" />
-        </button>
         <span class="task-title" :title="task.title">{{ task.title }}</span>
-        <NTag v-if="task.kind === 'batch'" size="small" :bordered="false" class="batch-tag tabular">
-          批量 {{ batchDone }}/{{ task.childIds.length }}
+        <NTag v-if="task.list_name" size="small" :bordered="false" class="list-tag" :title="task.list_name">
+          {{ task.list_name }}
         </NTag>
       </div>
       <div class="task-sub">
-        {{ task.up }} · {{ task.qnName }}<template v-if="task.kind === 'single'"> · {{ task.codec }}</template>
-        <template v-if="task.kind === 'batch'"> · {{ task.childIds.length }} 个视频</template>
+        {{ task.owner }} · {{ task.quality }} · {{ task.container }}
       </div>
     </td>
     <td class="col-progress">
       <div class="progress-cell">
-        <NProgress
-          type="line"
-          :percentage="percent ?? 0"
+        <ProgressBar
+          :value="task.percent"
+          :color="colorVar"
           :height="5"
-          :border-radius="3"
-          :show-indicator="false"
-          :color="meta.colorVar"
-          :aria-label="`${task.title} 进度 ${percentText}`"
+          :label="`${task.title} 进度 ${task.percent_text}`"
           class="row-progress"
         />
-        <span class="percent tabular">{{ percentText }}</span>
+        <span class="percent tabular">{{ task.percent_text }}</span>
       </div>
     </td>
     <td class="col-size tabular">{{ sizeText }}</td>
-    <td class="col-speed tabular">{{ speedText }}</td>
+    <td class="col-speed tabular">{{ task.speed_text }}</td>
     <td class="col-status">
       <div class="status-line">
-        <span class="status-dot" :style="{ background: meta.colorVar }" aria-hidden="true"></span>
-        <span class="status-label" :style="{ color: meta.colorVar }">{{ meta.label }}</span>
+        <span class="status-dot" :style="{ background: colorVar }" aria-hidden="true"></span>
+        <span class="status-label" :style="{ color: colorVar }">{{ task.status_text }}</span>
       </div>
-      <NTooltip v-if="statusSub && statusSub.tone === 'reason'" trigger="hover">
+      <NTooltip v-if="statusSub && statusSub.reason" trigger="hover">
         <template #trigger>
           <div class="status-sub status-sub--reason">{{ statusSub.text }}</div>
         </template>
-        {{ statusSub.text }}
+        {{ task.error ?? statusSub.text }}
       </NTooltip>
-      <div v-else-if="statusSub" :class="['status-sub', { 'status-sub--retry tabular': statusSub.tone === 'retry' }]">
-        {{ statusSub.text }}
-      </div>
+      <div v-else-if="statusSub" class="status-sub">{{ statusSub.text }}</div>
     </td>
     <td class="col-actions">
       <div class="actions">
         <NTooltip v-for="a in actions" :key="a.kind" trigger="hover">
           <template #trigger>
-            <NButton quaternary size="tiny" class="row-btn" :aria-label="a.label" @click="emit('action', a.kind)">
+            <NButton
+              quaternary
+              size="tiny"
+              class="row-btn"
+              :disabled="a.disabled"
+              :aria-label="a.label"
+              @click="emit('action', a.kind)"
+            >
               <template #icon><Icon :name="a.icon" :size="14" /></template>
             </NButton>
           </template>
-          {{ a.label }}
+          {{ a.kind === "open-file" && a.disabled ? openFileTip : a.label }}
         </NTooltip>
       </div>
     </td>
@@ -220,25 +203,6 @@ const actions = computed<ActionDef[]>(() => {
   min-width: 0;
 }
 
-.expand-btn {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  flex: none;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-  transition: background-color var(--motion-t-med) var(--motion-ease-out);
-}
-
-.expand-btn:hover {
-  background: var(--hover-strong);
-  color: var(--ink);
-}
-
 .task-title {
   overflow: hidden;
   font-size: 13px;
@@ -248,19 +212,17 @@ const actions = computed<ActionDef[]>(() => {
   white-space: nowrap;
 }
 
-.task-row--child .col-title {
-  padding-left: 60px;
-}
-
-.task-row--child .task-title {
-  font-weight: 400;
-  font-size: 12.5px;
-}
-
-.batch-tag {
+.list-tag {
   flex: none;
+  max-width: 140px;
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.list-tag :deep(.n-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .task-sub {
@@ -345,12 +307,8 @@ const actions = computed<ActionDef[]>(() => {
   cursor: help;
 }
 
-.status-sub--retry {
-  color: var(--status-paused);
-}
-
 .col-actions {
-  width: 110px;
+  width: 120px;
 }
 
 .actions {

@@ -1,25 +1,23 @@
-// 下载流 mock store：链接识别 → 解析预览（夹具）→ 确认入队。
-// 真实项目走 resolve_preview / resolve_list / download_start / download_many_start IPC。
-// 规则（BiliDesk/stanzhai）：只列真实档位；默认档=可用的最高档（降级优先）；
-// 重复下载 ask/skip/continue；已下载档位置灰；确认才入队；入队 toast + 跳任务页。
-import { computed, reactive } from "vue";
-import {
-  batchManifest,
-  downloadedPreview,
-  genericItem,
-  singlePreview,
-  type BatchItem,
-  type BatchManifest,
-  type BatchTier,
-  type QualityTier,
-  type SinglePreview,
-} from "../fixtures/resolve";
-import { account } from "./account";
-import { settings } from "./settings";
-import { addBatch, addTask, findDuplicate, isTierDownloaded } from "./tasks";
+// 下载流 store（真 IPC）：resolve_preview / resolve_list → 预览，确认才入队
+// download_start / download_many_start（手选 qn/codec/audio 经 opts 发送，G3c 生效）。
+// 重复检测/已下载置灰用后端身份（identityRows：TaskRow.bvid + qn + status）。
+// 批量逐行画质：后端 v1 仅支持全局偏好 → 逐行选择器禁用 + 提示（不伪造逐行覆盖）。
+// 浏览器预览经 demo mock 后端走同一路径（夹具样例仅演示模式显示）。
+import { computed, reactive, watch } from "vue";
+import { asCommandError, invoke } from "../ipc/client";
+import type {
+  BatchStarted,
+  DownloadOptions,
+  DownloadStarted,
+  ListItemView,
+  ResolveListView,
+  ResolvePreview,
+  TaskRow,
+} from "../ipc/types";
+import { identityRows, refreshIdentity } from "./tasks";
+import { outDir, session } from "./settings";
 import { pushToast } from "./toast";
 import { navigate } from "./ui";
-import { formatBytes, renderName, today } from "../utils/format";
 
 export type DlMode = "none" | "single" | "batch";
 
@@ -28,16 +26,20 @@ export const dl = reactive({
   parsing: false,
   error: "",
   mode: "none" as DlMode,
-  single: null as SinglePreview | null,
-  batch: null as BatchManifest | null,
-  selectedQn: 80,
-  selectedPart: 1,
-  batchChecked: [] as string[],
-  /** 逐行画质覆盖（bilidowndown 优点）。 */
-  batchQn: {} as Record<string, number>,
+  preview: null as ResolvePreview | null,
+  list: null as ResolveListView | null,
+  /** true = 多行链接本地组装的清单（元数据以下载时解析为准）。 */
+  localList: false,
+  /** 手选画质偏好（null = 自动，跟随解析结果）；仅本次入队生效。 */
+  prefQn: null as number | null,
+  prefCodec: "auto",
+  prefAudio: "auto",
+  /** 勾选的条目 index 集合（交互态）。 */
+  checked: [] as number[],
+  enqueueing: false,
 });
 
-/** 演示样例：一键填充输入框（用户可立即看到两条下载流）。 */
+/** 演示样例（仅浏览器降级显示；真 IPC 不诱导假 BV）。 */
 export const samples = [
   { label: "单视频", text: "https://www.bilibili.com/video/BV1city4K" },
   { label: "已下载的视频", text: "https://www.bilibili.com/video/BV1demo001" },
@@ -45,17 +47,13 @@ export const samples = [
   { label: "多行批量", text: "https://www.bilibili.com/video/BV1week01\nhttps://www.bilibili.com/video/BV1week02\nhttps://www.bilibili.com/video/BV1week03" },
 ];
 
-const BV_RE = /BV[0-9A-Za-z]+/g;
+const LIST_RE = /favlist|medialist|\/lists\/|series/i;
 
-function delay(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+function bvOf(text: string): string | null {
+  return /BV[0-9A-Za-z]+/.exec(text)?.[0] ?? null;
 }
 
-function clone<T>(v: T): T {
-  return JSON.parse(JSON.stringify(v)) as T;
-}
-
-/** 解析入口（Enter/按钮共用）。识别：列表链接 / 多行 BV / 单视频。 */
+/** 解析入口（Enter/按钮共用）：多行 → 本地清单；列表链接 → resolve_list；其余 → resolve_preview。 */
 export async function resolve(): Promise<void> {
   const text = dl.input.trim();
   dl.error = "";
@@ -65,206 +63,190 @@ export async function resolve(): Promise<void> {
   }
   dl.parsing = true;
   dl.mode = "none";
-  dl.single = null;
-  dl.batch = null;
-  await delay(600); // 夹具解析延迟（真实项目为 IPC 往返）
+  dl.preview = null;
+  dl.list = null;
+  dl.localList = false;
   try {
-    if (/favlist|medialist|\/lists\/|series/i.test(text)) {
-      dl.batch = clone(batchManifest);
-      initBatchSelection();
-      dl.mode = "batch";
-      return;
-    }
-    const unique = [...new Set(text.match(BV_RE) ?? [])];
-    if (unique.length > 1) {
-      const known = new Map(batchManifest.items.map((it) => [it.bvid, it]));
-      dl.batch = {
-        listTitle: `多行链接（${unique.length} 个视频）`,
-        items: unique.map((bv, i) => {
-          const hit = known.get(bv);
-          return hit ? { ...clone(hit), index: i + 1 } : genericItem(bv, i + 1);
-        }),
-        failures: [],
+    const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (lines.length > 1) {
+      const items: ListItemView[] = lines.map((line, i) => {
+        const bv = bvOf(line);
+        return {
+          index: i, kind: "video", bvid: bv, aid: null, ep_id: null, season_id: null,
+          title: bv ?? line, owner: "", duration: null, duration_text: "—",
+          pubdate: null, date_text: "", unsupported_reason: null, input: line, supported: true,
+        };
+      });
+      dl.list = {
+        input: text, title: `多行链接（${items.length} 个视频）`, total: items.length,
+        items, supported: items.length, unsupported: 0, warnings: [],
       };
+      dl.localList = true;
       initBatchSelection();
       dl.mode = "batch";
       return;
     }
-    if (unique.length === 1 || /b23\.tv|av\d+/i.test(text)) {
-      const bv = unique[0] ?? "BV1city4K";
-      dl.single = bv === "BV1demo001" ? clone(downloadedPreview) : { ...clone(singlePreview), bvid: bv };
-      dl.selectedQn = defaultQn(dl.single);
-      dl.selectedPart = 1;
-      dl.mode = "single";
+    if (LIST_RE.test(text)) {
+      dl.list = await invoke<ResolveListView>("resolve_list", { input: text });
+      initBatchSelection();
+      dl.mode = "batch";
       return;
     }
-    dl.error = "无法识别的链接：请粘贴 bilibili 视频 / 合集 / 收藏夹链接";
+    dl.preview = await invoke<ResolvePreview>("resolve_preview", { input: text });
+    dl.prefQn = null;
+    dl.prefCodec = "auto";
+    dl.prefAudio = "auto";
+    dl.mode = "single";
+  } catch (error) {
+    dl.error = asCommandError(error).message;
   } finally {
     dl.parsing = false;
   }
 }
 
-// ---------- 单视频预览 ----------
+// ---------- 身份化检测（后端 TaskRow 身份，不再前端夹具匹配） ----------
 
-/** 档位可用性：会员档未登录/非会员不可用；已下载档位置灰。 */
-export function tierDisabled(bvid: string, t: QualityTier): boolean {
-  if (t.needVip && (!account.loggedIn || !account.vip)) return true;
-  return isTierDownloaded(bvid, t.qn);
+/** 同 BV 且非失败任务存在 → 重复下载 ask/skip/continue。 */
+export function findDuplicate(): TaskRow | undefined {
+  const bv = dl.preview ? bvOf(dl.preview.input) ?? bvOf(dl.preview.title) : null;
+  if (!bv) return undefined;
+  return identityRows.value.find((r) => r.bvid === bv && r.status !== "Failed");
 }
 
-export function tierTag(bvid: string, t: QualityTier): string | null {
-  if (isTierDownloaded(bvid, t.qn)) return "已下载";
-  if (t.needVip && !account.loggedIn) return "登录后可用";
-  if (t.needVip && !account.vip) return "大会员专享";
-  return null;
-}
-
-/** 默认档规则：当前 qn → 不高于它的最高档 → 可用最高档（demo 无播放上下文，取可用最高）。 */
-export function defaultQn(s: SinglePreview): number {
-  const usable = s.tiers.filter((t) => !t.needVip || (account.loggedIn && account.vip));
-  const pool = usable.length > 0 ? usable : s.tiers;
-  return pool.reduce((m, t) => Math.max(m, t.qn), 0);
-}
-
-export const selectedTier = computed<QualityTier | null>(() => {
-  const s = dl.single;
-  if (!s) return null;
-  return s.tiers.find((t) => t.qn === dl.selectedQn) ?? null;
+/** 单视频当前档位是否已下载（同 BV 同 qn 已完成）。 */
+export const previewDownloaded = computed(() => {
+  const p = dl.preview;
+  if (!p) return false;
+  const bv = bvOf(p.input);
+  if (!bv) return false;
+  const qn = dl.prefQn ?? p.qn;
+  return identityRows.value.some((r) => r.bvid === bv && r.qn === qn && r.status === "Completed");
 });
 
-export const partOptions = computed(() => {
-  const s = dl.single;
-  if (!s) return [];
-  return Array.from({ length: s.parts }, (_, i) => ({ label: `P${i + 1} · ${s.title}`, value: i + 1 }));
-});
-
-/** 命名模板实时预览（含扩展名）。 */
-export const filenamePreview = computed(() => {
-  const s = dl.single;
-  const t = selectedTier.value;
-  if (!s || !t) return "";
-  const title = s.parts > 1 ? `${s.title} P${dl.selectedPart}` : s.title;
-  const name = renderName(settings.nameTemplate, { title, up: s.up, qn: t.name, bv: s.bvid, p: dl.selectedPart, date: today() });
-  return `${name}.mp4`;
-});
-
-/** 入队（确认才入队）。返回 duplicate 时视图弹 ask/skip/continue 模态。 */
-export function enqueueSingle(force: boolean): "ok" | "duplicate" {
-  const s = dl.single;
-  const t = selectedTier.value;
-  if (!s || !t) return "ok";
-  if (!force && findDuplicate(s.bvid)) return "duplicate";
-  const title = s.parts > 1 ? `${s.title} P${dl.selectedPart}` : s.title;
-  addTask({
-    bvid: s.bvid,
-    title,
-    up: s.up,
-    coverSeed: s.coverSeed,
-    duration: s.duration,
-    qn: t.qn,
-    qnName: t.name,
-    codec: t.codec,
-    container: "mp4",
-    total: t.bytes,
-    dir: settings.outDir,
-    filename: filenamePreview.value,
-  });
-  pushToast("success", "已加入队列", title);
-  navigate("tasks");
-  return "ok";
+/** 批量条目是否已下载（同 BV 已完成；跳过已完成开关据此置灰/不勾选）。 */
+export function itemDownloaded(it: ListItemView): boolean {
+  if (!it.bvid) return false;
+  return identityRows.value.some((r) => r.bvid === it.bvid && r.status === "Completed");
 }
 
-// ---------- 批量清单 ----------
+// ---------- 批量勾选（交互态） ----------
 
 export function initBatchSelection(): void {
-  const b = dl.batch;
-  if (!b) return;
-  dl.batchQn = Object.fromEntries(b.items.map((it) => [it.id, it.defaultQn]));
-  dl.batchChecked = b.items
-    .filter((it) => it.supported && !(it.downloaded && settings.skipCompleted))
-    .map((it) => it.id);
+  const list = dl.list;
+  if (!list) return;
+  dl.checked = list.items
+    .filter((it) => it.supported && !(itemDownloaded(it) && session.skipCompleted))
+    .map((it) => it.index);
 }
 
-/** 「跳过已完成」开关变化时重算勾选（已下载项禁用/可选）。 */
+// 身份缓存晚到（启动竞态）→ 补摘已下载勾选（只减不增，尊重用户已做的选择）。
+watch(identityRows, () => {
+  if (dl.mode !== "batch" || !dl.list || !session.skipCompleted) return;
+  const dropped = new Set(
+    dl.list.items.filter((it) => dl.checked.includes(it.index) && itemDownloaded(it)).map((it) => it.index),
+  );
+  if (dropped.size > 0) dl.checked = dl.checked.filter((i) => !dropped.has(i));
+});
+
+/** 「跳过已完成」开关变化时重算勾选。 */
 export function recheckDownloaded(): void {
-  const b = dl.batch;
-  if (!b) return;
-  for (const it of b.items) {
-    if (!it.downloaded) continue;
-    const has = dl.batchChecked.includes(it.id);
-    if (settings.skipCompleted && has) dl.batchChecked = dl.batchChecked.filter((x) => x !== it.id);
-    if (!settings.skipCompleted && !has && it.supported) dl.batchChecked = [...dl.batchChecked, it.id];
+  const list = dl.list;
+  if (!list) return;
+  for (const it of list.items) {
+    if (!it.supported || !itemDownloaded(it)) continue;
+    const has = dl.checked.includes(it.index);
+    if (session.skipCompleted && has) dl.checked = dl.checked.filter((x) => x !== it.index);
+    if (!session.skipCompleted && !has) dl.checked = [...dl.checked, it.index];
   }
 }
 
-export function currentTier(it: BatchItem): BatchTier {
-  const qn = dl.batchQn[it.id] ?? it.defaultQn;
-  return it.tiers.find((t) => t.qn === qn) ?? it.tiers[0];
-}
-
-export function tierOptions(it: BatchItem): { label: string; value: number }[] {
-  return it.tiers.map((t) => ({ label: `${t.name} · ${t.codec} · ${formatBytes(t.bytes)}`, value: t.qn }));
-}
-
 export const batchCounts = computed(() => {
-  const b = dl.batch;
-  if (!b) return { supported: 0, unsupported: 0, failed: 0, checked: 0, totalBytes: 0, skipped: 0 };
-  const supported = b.items.filter((it) => it.supported).length;
-  const checkedItems = b.items.filter((it) => dl.batchChecked.includes(it.id) && it.supported);
+  const list = dl.list;
+  if (!list) return { supported: 0, unsupported: 0, checked: 0, skipped: 0 };
   return {
-    supported,
-    unsupported: b.items.length - supported,
-    failed: b.failures.length,
-    checked: checkedItems.length,
-    totalBytes: checkedItems.reduce((s, it) => s + currentTier(it).bytes, 0),
-    skipped: b.items.filter((it) => it.downloaded && settings.skipCompleted).length,
+    supported: list.supported,
+    unsupported: list.unsupported,
+    checked: dl.checked.length,
+    skipped: list.items.filter((it) => it.supported && itemDownloaded(it) && session.skipCompleted).length,
   };
 });
 
-/** 批量命名预览（取第一个已选条目）。 */
-export const batchFilenamePreview = computed(() => {
-  const b = dl.batch;
-  if (!b) return "";
-  const first = b.items.find((it) => dl.batchChecked.includes(it.id) && it.supported);
-  if (!first) return "（未选择条目）";
-  const t = currentTier(first);
-  const name = renderName(settings.nameTemplate, { title: first.title, up: first.up, qn: t.name, bv: first.bvid, p: 1, date: today() });
-  return `${name}.${settings.batchType === "audio" ? "m4a" : "mp4"}`;
-});
+// ---------- opts 组装（手选偏好 + 会话默认 + 配置输出目录） ----------
 
-export function batchDir(): string {
-  if (!settings.listSubdir || !dl.batch) return settings.outDir;
-  const sub = dl.batch.listTitle.replace(/[\\/:*?"<>|]/g, "_").trim();
-  return `${settings.outDir}\\${sub}`;
+function buildOpts(batch: boolean): DownloadOptions {
+  const opts: DownloadOptions = {
+    out_dir: outDir.value || null,
+    name_template: session.nameTemplate.trim() || null,
+  };
+  if (dl.prefQn != null) opts.qn = dl.prefQn;
+  if (dl.prefCodec !== "auto") opts.codec = dl.prefCodec;
+  if (dl.prefAudio !== "auto") opts.audio = dl.prefAudio;
+  if (batch) {
+    opts.concurrency = session.concurrency;
+    opts.skip_completed = session.skipCompleted;
+    opts.list_subdir = session.listSubdir;
+    opts.owner_subdir = session.ownerSubdir;
+  }
+  return opts;
 }
 
-/** 批量入队（确认模态通过后调用）：建批量组 + 子任务。 */
-export function enqueueBatch(): void {
-  const b = dl.batch;
-  if (!b) return;
-  const chosen = b.items.filter((it) => dl.batchChecked.includes(it.id) && it.supported);
+// ---------- 入队（确认才入队；入队 toast + 跳任务页） ----------
+
+/** 单视频入队。返回 duplicate 时视图弹 ask/skip/continue 模态。 */
+export async function enqueueSingle(force: boolean): Promise<"ok" | "duplicate" | "error"> {
+  const p = dl.preview;
+  if (!p || dl.enqueueing) return "ok";
+  if (!force && findDuplicate()) return "duplicate";
+  dl.enqueueing = true;
+  try {
+    const started = await invoke<DownloadStarted>("download_start", {
+      request: { input: p.input, opts: buildOpts(false) },
+    });
+    pushToast("success", "已加入队列", `${started.title} · ${started.quality}`);
+    if (started.warning) pushToast("info", "手选档位回落", started.warning);
+    dl.mode = "none";
+    dl.preview = null;
+    dl.input = "";
+    void refreshIdentity();
+    navigate("tasks");
+    return "ok";
+  } catch (error) {
+    pushToast("error", "入队失败", asCommandError(error).message);
+    return "error";
+  } finally {
+    dl.enqueueing = false;
+  }
+}
+
+/** 批量入队（确认模态通过后调用）：只回传勾选条目，避免重复解析。 */
+export async function enqueueBatch(): Promise<void> {
+  const list = dl.list;
+  if (!list || dl.enqueueing) return;
+  const chosen = list.items.filter((it) => dl.checked.includes(it.index) && it.supported);
   if (chosen.length === 0) return;
-  const dir = batchDir();
-  const inputs = chosen.map((it) => {
-    const t = currentTier(it);
-    const name = renderName(settings.nameTemplate, { title: it.title, up: it.up, qn: t.name, bv: it.bvid, p: 1, date: today() });
-    return {
-      bvid: it.bvid,
-      title: it.title,
-      up: it.up,
-      coverSeed: it.coverSeed,
-      duration: it.duration,
-      qn: t.qn,
-      qnName: t.name,
-      codec: t.codec,
-      container: settings.batchType === "audio" ? "m4a" : "mp4",
-      total: t.bytes,
-      dir,
-      filename: `${name}.${settings.batchType === "audio" ? "m4a" : "mp4"}`,
-    };
-  });
-  addBatch(b.listTitle, inputs);
-  const skipped = batchCounts.value.skipped;
-  pushToast("success", `已入队 ${inputs.length} 项`, skipped > 0 ? `跳过 ${skipped} 个已完成` : undefined);
-  navigate("tasks");
+  dl.enqueueing = true;
+  try {
+    const started = await invoke<BatchStarted>("download_many_start", {
+      request: {
+        list: { title: list.title, total: list.total, items: chosen, warnings: list.warnings },
+        opts: buildOpts(true),
+      },
+    });
+    const skipped = batchCounts.value.skipped;
+    pushToast(
+      "success",
+      `已入队 ${started.total} 项`,
+      [started.list_name, skipped > 0 ? `跳过 ${skipped} 个已完成` : ""].filter(Boolean).join(" · ") || undefined,
+    );
+    dl.mode = "none";
+    dl.list = null;
+    dl.checked = [];
+    dl.input = "";
+    void refreshIdentity();
+    navigate("tasks");
+  } catch (error) {
+    pushToast("error", "批量入队失败", asCommandError(error).message);
+  } finally {
+    dl.enqueueing = false;
+  }
 }

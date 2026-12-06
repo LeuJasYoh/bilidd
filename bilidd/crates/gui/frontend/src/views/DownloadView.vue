@@ -1,51 +1,28 @@
 <script setup lang="ts">
-// 下载页：链接输入（Enter 解析 IME 安全）→ 解析预览卡（真实档位单选/音轨/目录/命名实时预览）
-// → 确认入队；列表链接 → 批量清单（逐行画质覆盖 + 全局类型/编码/音质 + 解析失败显式清单）
-// → 批量选项 → 确认模态 → 入队跳任务页。重复下载 ask/skip/continue；已下载档位置灰。
+// 下载页：链接输入（Enter 解析 IME 安全）→ resolve_preview 预览卡（真实档位 files/
+// quality_hint/cover_url/estimated_text）→ 手选偏好（qn/codec/audio 经 opts 发送，G3c 生效）
+// → 确认入队 download_start。列表链接 → resolve_list 清单（逐条勾选；v1 批量全局画质，
+// 逐行覆盖后端未支持 → 禁用 + 提示）→ download_many_start（回传勾选条目避免重复解析）。
+// 重复检测/已下载置灰用后端身份（identityRows）；多行链接本地组装清单走批量入队。
 import { computed, h, onMounted, ref } from "vue";
 import {
-  NAlert,
-  NButton,
-  NDataTable,
-  NInput,
-  NInputNumber,
-  NPopover,
-  NRadio,
-  NRadioGroup,
-  NSelect,
-  NSwitch,
-  NTag,
-  NTooltip,
-  type DataTableColumns,
-  type DataTableRowKey,
+  NAlert, NButton, NDataTable, NInput, NInputNumber, NPopover, NSelect, NSwitch, NTag, NTooltip,
+  type DataTableColumns, type DataTableRowKey,
 } from "naive-ui";
 import ConfirmModal from "../components/ConfirmModal.vue";
 import CoverPlaceholder from "../components/CoverPlaceholder.vue";
 import Icon from "../components/Icon.vue";
+import { isTauri, whenBackendReady } from "../ipc/client";
+import type { ListItemView, TaskRow } from "../ipc/types";
 import {
-  batchCounts,
-  batchDir,
-  batchFilenamePreview,
-  currentTier,
-  dl,
-  enqueueBatch,
-  enqueueSingle,
-  filenamePreview,
-  partOptions,
-  recheckDownloaded,
-  resolve,
-  samples,
-  selectedTier,
-  tierDisabled,
-  tierOptions,
-  tierTag,
+  batchCounts, dl, enqueueBatch, enqueueSingle, findDuplicate,
+  itemDownloaded, previewDownloaded, recheckDownloaded, resolve, samples,
 } from "../stores/download";
-import { presetDirs, settings } from "../stores/settings";
-import { findDuplicate, isTierDownloaded, type Task } from "../stores/tasks";
-import { pushToast } from "../stores/toast";
+import { openPath } from "../stores/tasks";
+import { outDir, pickDirectory, presetDirs, session, setConfig } from "../stores/settings";
 import { setOverlay } from "../stores/ui";
-import { formatBytes, formatDuration } from "../utils/format";
-import type { BatchItem } from "../fixtures/resolve";
+import { AUDIO_OPTIONS, CODEC_OPTIONS, QN_OPTIONS } from "../utils/status";
+import { demoToday, renderDemoName } from "../demo/format";
 
 // ---------- 输入（IME 安全 Enter） ----------
 
@@ -65,28 +42,67 @@ function fillSample(text: string): void {
 // ---------- 重复下载 ask/skip/continue ----------
 
 const dupShow = ref(false);
-const dupTask = ref<Task | null>(null);
+const dupTask = ref<TaskRow | null>(null);
 
-function tryEnqueue(): void {
-  const r = enqueueSingle(false);
-  if (r === "duplicate" && dl.single) {
-    dupTask.value = findDuplicate(dl.single.bvid) ?? null;
+async function tryEnqueue(): Promise<void> {
+  const r = await enqueueSingle(false);
+  if (r === "duplicate") {
+    dupTask.value = findDuplicate() ?? null;
     dupShow.value = true;
   }
 }
 
-// ---------- 批量清单表（NDataTable：逐条勾选 + 逐行画质覆盖） ----------
+// ---------- 手选偏好（本次入队 opts） ----------
 
-const batchColumns = computed<DataTableColumns<BatchItem>>(() => [
+const qnOptions = [{ value: "auto", label: "自动（跟随解析结果）" }, ...QN_OPTIONS.map((q) => ({ value: String(q.value), label: q.label }))];
+
+const prefQnModel = computed<string>({
+  get: () => (dl.prefQn == null ? "auto" : String(dl.prefQn)),
+  set: (v) => { dl.prefQn = v === "auto" ? null : Number(v); },
+});
+
+const kindLabel = computed(() => {
+  const kind = dl.preview?.kind;
+  return kind === "bangumi" ? "番剧" : kind === "cheese" ? "课程" : kind === "audio" ? "音频" : "视频";
+});
+
+/** 命名预览仅演示模式（真实文件名由后端 driver::naming 渲染，前端不做等价实现）。 */
+const namePreview = computed(() => {
+  if (isTauri) return "";
+  const p = dl.preview;
+  return renderDemoName(session.nameTemplate, {
+    title: p?.title ?? "城市夜景延时摄影合集",
+    owner: p?.owner ?? "影像记录者",
+    qn: dl.prefQn ?? p?.qn ?? 80,
+    bvid: p?.input ?? "BV1demo001",
+    date: demoToday(),
+    task_id: "t-demo",
+  }) + ".mp4";
+});
+
+// ---------- 目录（真 IPC pick_dir / 演示预设 popover） ----------
+
+async function changeDir(): Promise<void> {
+  const path = await pickDirectory();
+  if (path) await setConfig("output_dir", path);
+}
+
+function openDir(): void {
+  void openPath(outDir.value);
+}
+
+// ---------- 批量清单表（逐条勾选；逐行画质禁用 = 后端 v1 仅全局偏好） ----------
+
+const batchColumns = computed<DataTableColumns<ListItemView>>(() => [
   {
     type: "selection",
-    disabled: (r) => !r.supported || (r.downloaded && settings.skipCompleted),
+    disabled: (r) => !r.supported || (itemDownloaded(r) && session.skipCompleted),
   },
   {
     title: "#",
     key: "index",
     width: 44,
-    render: (r) => h("span", { class: "tabular bi-index" }, String(r.index)),
+    render: (r) => h("span", { class: "tabular bi-index" }, String(r.index + 1)),
   },
   {
     title: "标题",
@@ -95,7 +111,7 @@ const batchColumns = computed<DataTableColumns<BatchItem>>(() => [
     render: (r) =>
       h("div", { class: "bi-title" }, [
         h("div", { class: "bi-name", title: r.title }, r.title),
-        h("div", { class: "bi-sub" }, `${r.up} · ${formatDuration(r.duration)}`),
+        h("div", { class: "bi-sub" }, [r.owner, r.duration_text, r.date_text].filter(Boolean).join(" · ")),
       ]),
   },
   {
@@ -104,70 +120,65 @@ const batchColumns = computed<DataTableColumns<BatchItem>>(() => [
     width: 96,
     render: (r) => {
       if (r.supported) {
-        return r.downloaded
+        return itemDownloaded(r)
           ? h(NTag, { size: "small", bordered: false }, () => "已下载")
           : h(NTag, { size: "small", type: "success", bordered: false }, () => "支持");
       }
       return h(NTooltip, { trigger: "hover" }, {
         trigger: () => h(NTag, { size: "small", type: "warning", bordered: false }, () => "不支持"),
-        default: () => r.reason ?? "暂不支持",
+        default: () => r.unsupported_reason ?? "暂不支持",
       });
     },
   },
   {
-    title: "画质（逐行覆盖）",
+    title: "画质（全局偏好）",
     key: "qn",
-    width: 200,
+    width: 190,
     render: (r) =>
       r.supported
-        ? h(NSelect, {
-            value: dl.batchQn[r.id] ?? r.defaultQn,
-            options: tierOptions(r),
-            size: "small",
-            consistentMenuWidth: false,
-            "onUpdate:value": (v: number) => {
-              dl.batchQn[r.id] = v;
-            },
-            "onUpdate:show": (v: boolean) => setOverlay(`bq-${r.id}`, v),
+        ? h(NTooltip, { trigger: "hover" }, {
+            trigger: () =>
+              h(NSelect, {
+                value: prefQnModel.value,
+                options: qnOptions,
+                size: "small",
+                disabled: true,
+                consistentMenuWidth: false,
+              }),
+            default: () => "v1 批量使用全局画质偏好（下方统一设置）；逐行覆盖待后端支持",
           })
         : h("span", { class: "bi-na" }, "—"),
   },
   {
-    title: "大小",
-    key: "bytes",
-    width: 96,
-    align: "right",
-    render: (r) => h("span", { class: "tabular" }, r.supported ? formatBytes(currentTier(r).bytes) : "—"),
+    title: "发布",
+    key: "date",
+    width: 100,
+    render: (r) => h("span", { class: "tabular bi-date" }, r.date_text || "—"),
   },
 ]);
 
 const batchConfirmShow = ref(false);
 
-const typeOptions = [
-  { label: "音视频合并", value: "merge" },
-  { label: "仅视频", value: "video" },
-  { label: "仅音频", value: "audio" },
-];
-const codecOptions = [
-  { label: "自动（优先 HEVC）", value: "auto" },
-  { label: "AVC (H.264)", value: "avc" },
-  { label: "HEVC (H.265)", value: "hevc" },
-  { label: "AV1", value: "av1" },
-];
-const audioOptions = [
-  { label: "自动最高", value: "auto" },
-  { label: "Hi-Res 无损", value: "hires" },
-  { label: "320K", value: "320k" },
-  { label: "128K", value: "128k" },
-];
+const batchConfirmBody = computed(() => {
+  const title = dl.list?.title ? `（${dl.list.title}）` : "";
+  return `将入队 ${batchCounts.value.checked} 个视频${title}。大小以下载时探测为准。`;
+});
+const batchConfirmHint = computed(() => {
+  const skipped = batchCounts.value.skipped > 0 ? ` · 跳过 ${batchCounts.value.skipped} 个已完成` : "";
+  return `保存到 ${outDir.value} · 并发 ${session.concurrency}${skipped}`;
+});
+const dupBody = computed(() => {
+  const state = dupTask.value ? `（${dupTask.value.status_text}）` : "";
+  return `「${dl.preview?.title ?? ""}」已在任务列表中${state}。要继续加入一个新任务吗？`;
+});
 
-function openDir(): void {
-  pushToast("info", "打开目录", "浏览器演示：需在桌面端调用系统打开");
-}
-
-// 演示直达：?demo=preview|batch|dup（截图/快速体验）。
-onMounted(() => {
+// 演示直达：?demo=preview|batch|dup（截图/快速体验，仅浏览器降级）。
+// 等 mock 后端安装完成再解析（视图 onMounted 早于 App 的后端安装）。
+onMounted(async () => {
+  if (isTauri) return;
   const demo = new URLSearchParams(window.location.search).get("demo");
+  if (!demo) return;
+  await whenBackendReady();
   if (demo === "preview") fillSample(samples[0].text);
   else if (demo === "dup") fillSample(samples[1].text);
   else if (demo === "batch") fillSample(samples[2].text);
@@ -201,7 +212,7 @@ onMounted(() => {
           解析
         </NButton>
       </div>
-      <div class="sample-row">
+      <div v-if="!isTauri" class="sample-row">
         <span class="sample-label">试试示例：</span>
         <NButton v-for="s in samples" :key="s.label" quaternary size="tiny" class="sample-btn" @click="fillSample(s.text)">
           {{ s.label }}
@@ -222,70 +233,76 @@ onMounted(() => {
       <p class="hint-note">只列出接口真实返回的档位；8K / HDR / 杜比视界会提示兼容性。</p>
     </div>
 
-    <!-- 单视频预览卡 -->
-    <div v-if="dl.mode === 'single' && dl.single" class="card preview-card">
+    <!-- 单视频预览卡（resolve_preview 权威投影） -->
+    <div v-if="dl.mode === 'single' && dl.preview" class="card preview-card">
       <div class="preview-head">
-        <CoverPlaceholder :seed="dl.single.coverSeed" :duration="dl.single.duration" :w="160" :h="100" />
+        <CoverPlaceholder
+          :seed="dl.preview.input"
+          :src="dl.preview.cover_url"
+          :duration-text="dl.preview.duration_text"
+          :w="160"
+          :h="100"
+        />
         <div class="preview-meta">
-          <h2 class="preview-title">{{ dl.single.title }}</h2>
+          <h2 class="preview-title">{{ dl.preview.title }}</h2>
           <p class="preview-sub">
-            <Icon name="user" :size="12" />{{ dl.single.up }}
+            <Icon name="user" :size="12" />{{ dl.preview.owner }}
             <span class="dot-sep">·</span>
-            <Icon name="clock" :size="12" />{{ formatDuration(dl.single.duration) }}
-            <span class="dot-sep">·</span>共 {{ dl.single.parts }} 个分P
+            <Icon name="clock" :size="12" />{{ dl.preview.duration_text }}
           </p>
           <div class="preview-tags">
-            <NTag size="small" type="info" :bordered="false">视频</NTag>
-            <NTag size="small" :bordered="false">音频（自动最高）</NTag>
-            <NTag v-if="dl.single.parts > 1" size="small" :bordered="false">多P</NTag>
-          </div>
-          <div v-if="dl.single.parts > 1" class="part-row">
-            <span class="field-label">分P</span>
-            <NSelect
-              v-model:value="dl.selectedPart"
-              size="small"
-              :options="partOptions"
-              class="part-select"
-              aria-label="选择分P"
-              @update:show="(v: boolean) => setOverlay('part', v)"
-            />
+            <NTag size="small" type="info" :bordered="false">{{ kindLabel }}</NTag>
+            <NTag size="small" :bordered="false">音轨：{{ dl.preview.audio_name }}</NTag>
+            <NTag v-if="previewDownloaded" size="small" type="success" :bordered="false">已下载</NTag>
           </div>
         </div>
       </div>
 
-      <div class="section-label">画质<span class="section-note">仅列出真实可用档位 · 默认取可用最高档</span></div>
-      <NRadioGroup v-model:value="dl.selectedQn" class="quality-list" aria-label="选择画质">
-        <NRadio
-          v-for="t in dl.single.tiers"
-          :key="t.qn"
-          :value="t.qn"
-          :disabled="tierDisabled(dl.single.bvid, t)"
-          class="quality-radio"
-        >
-          <div class="quality-card">
-            <span class="quality-name">
-              {{ t.name }}
-              <NTag v-if="t.warn" size="small" type="warning" :bordered="false">{{ t.warn }}</NTag>
-              <NTag v-if="tierTag(dl.single.bvid, t)" size="small" :bordered="false" :type="isTierDownloaded(dl.single.bvid, t.qn) ? 'success' : 'default'">
-                {{ tierTag(dl.single.bvid, t) }}
-              </NTag>
-            </span>
-            <span class="quality-meta tabular">{{ t.codec }} · 约 {{ formatBytes(t.bytes) }}</span>
-          </div>
-        </NRadio>
-      </NRadioGroup>
-      <p class="audio-note"><Icon name="info" :size="12" />音轨：自动选择最高音质（Hi-Res 无损优先），无需单独选择。</p>
+      <NAlert v-if="dl.preview.is_drm" type="error" :bordered="false" class="drm-alert">
+        内容受 DRM 保护，首版不支持下载。
+      </NAlert>
+      <NAlert v-else-if="dl.preview.quality_hint" type="warning" :bordered="false" class="drm-alert">
+        {{ dl.preview.quality_hint }}
+      </NAlert>
 
-      <!-- 目录卡 + 命名模板实时预览 -->
+      <div class="section-label">本次解析档位<span class="section-note">真实返回流 · 估算大小以探测为准</span></div>
+      <div class="files-list">
+        <div v-for="file in dl.preview.files" :key="file.role + file.qn" :class="['file-row', { 'file-row--video': file.role === 'video' }]">
+          <NTag size="small" :bordered="false" :type="file.role === 'video' ? 'info' : 'default'">
+            {{ file.role === "video" ? "视频" : "音频" }}
+          </NTag>
+          <span class="file-quality">{{ file.quality }}</span>
+          <span class="file-codec">{{ file.codec }}<template v-if="file.codecs"> · {{ file.codecs }}</template></span>
+          <span class="file-size tabular">{{ file.estimated_text }}</span>
+        </div>
+      </div>
+
+      <div class="section-label">手选偏好<span class="section-note">仅本次入队生效 · 档位不可用自动回落并提示</span></div>
+      <div class="pref-row">
+        <div class="opt">
+          <span class="field-label">画质</span>
+          <NSelect v-model:value="prefQnModel" size="small" :options="qnOptions" aria-label="画质偏好" @update:show="(v: boolean) => setOverlay('pref-qn', v)" />
+        </div>
+        <div class="opt">
+          <span class="field-label">编码</span>
+          <NSelect v-model:value="dl.prefCodec" size="small" :options="CODEC_OPTIONS" aria-label="编码偏好" @update:show="(v: boolean) => setOverlay('pref-codec', v)" />
+        </div>
+        <div class="opt">
+          <span class="field-label">音质</span>
+          <NSelect v-model:value="dl.prefAudio" size="small" :options="AUDIO_OPTIONS" aria-label="音质偏好" @update:show="(v: boolean) => setOverlay('pref-audio', v)" />
+        </div>
+      </div>
+
+      <!-- 目录卡 + 命名模板 -->
       <div class="dir-card">
         <div class="dir-main">
           <span class="dir-icon"><Icon name="folder" :size="18" /></span>
           <div class="dir-text">
             <div class="field-label">保存到</div>
-            <div class="dir-path" :title="settings.outDir">{{ settings.outDir }}</div>
+            <div class="dir-path" :title="outDir">{{ outDir || "（默认输出目录）" }}</div>
           </div>
           <div class="dir-actions">
-            <NPopover trigger="click" placement="bottom-end" @update:show="(v: boolean) => setOverlay('dir', v)">
+            <NPopover v-if="!isTauri" trigger="click" placement="bottom-end" @update:show="(v: boolean) => setOverlay('dir', v)">
               <template #trigger>
                 <NButton size="small" quaternary>更改</NButton>
               </template>
@@ -297,115 +314,118 @@ onMounted(() => {
                   quaternary
                   size="small"
                   block
-                  :class="['dir-option', { active: d === settings.outDir }]"
-                  @click="settings.outDir = d"
+                  :class="['dir-option', { active: d === outDir }]"
+                  @click="setConfig('output_dir', d)"
                 >
                   {{ d }}
                 </NButton>
-                <p class="dir-pop-note">真实项目使用系统目录对话框（pick_dir）。</p>
+                <p class="dir-pop-note">桌面端使用系统目录对话框（pick_dir）。</p>
               </div>
             </NPopover>
+            <NButton v-else size="small" quaternary @click="changeDir">更改</NButton>
             <NButton size="small" quaternary @click="openDir">打开</NButton>
           </div>
         </div>
-        <div class="filename-row">
+        <div v-if="!isTauri" class="filename-row">
           <span class="field-label">预计文件名</span>
-          <code class="filename-preview">{{ filenamePreview }}</code>
+          <code class="filename-preview">{{ namePreview }}</code>
         </div>
         <div class="template-row">
           <span class="field-label">命名模板</span>
-          <NInput v-model:value="settings.nameTemplate" size="small" class="template-input" aria-label="命名模板" />
-          <span class="template-hint">可用变量：{title} {up} {qn} {bv} {p} {date}</span>
+          <NInput v-model:value="session.nameTemplate" size="small" class="template-input" aria-label="命名模板" />
+          <span class="template-hint">变量：{title} {owner} {qn} {date} {bvid} {task_id}</span>
         </div>
       </div>
 
       <div class="preview-footer">
-        <span v-if="selectedTier" class="estimate tabular">预计 {{ formatBytes(selectedTier.bytes) }} · {{ selectedTier.codec }} · 音轨自动最高</span>
-        <NButton type="primary" :disabled="!selectedTier" @click="tryEnqueue">
+        <span class="estimate tabular">预计 {{ dl.preview.estimated_text }} · {{ dl.preview.codec }} · 音轨 {{ dl.preview.audio_name }}</span>
+        <NButton type="primary" :disabled="dl.preview.is_drm" :loading="dl.enqueueing" @click="tryEnqueue">
           <template #icon><Icon name="download" :size="15" /></template>
           入队下载
         </NButton>
       </div>
     </div>
 
-    <!-- 批量清单预览 -->
-    <div v-if="dl.mode === 'batch' && dl.batch" class="card batch-card">
+    <!-- 批量清单预览（resolve_list 权威投影） -->
+    <div v-if="dl.mode === 'batch' && dl.list" class="card batch-card">
       <div class="batch-head">
         <div>
-          <h2 class="preview-title">{{ dl.batch.listTitle }}</h2>
+          <h2 class="preview-title">{{ dl.list.title ?? "批量清单" }}</h2>
           <p class="preview-sub tabular">
-            支持 {{ batchCounts.supported }} · 不支持 {{ batchCounts.unsupported }} · 解析失败 {{ batchCounts.failed }}
+            支持 {{ batchCounts.supported }} · 不支持 {{ batchCounts.unsupported }}
+            <template v-if="dl.list.total != null && dl.list.total > dl.list.items.length"> · 服务端共 {{ dl.list.total }} 项</template>
           </p>
         </div>
-        <NTag size="small" type="info" :bordered="false">批量清单</NTag>
+        <NTag size="small" type="info" :bordered="false">{{ dl.localList ? "多行链接" : "批量清单" }}</NTag>
       </div>
+
+      <NAlert v-if="dl.list.warnings.length > 0" type="warning" :bordered="false" class="fail-alert">
+        <template #header>解析警告（{{ dl.list.warnings.length }} 条）</template>
+        <ul class="fail-list">
+          <li v-for="(w, i) in dl.list.warnings" :key="i">{{ w }}</li>
+        </ul>
+      </NAlert>
 
       <NDataTable
         :columns="batchColumns"
-        :data="dl.batch.items"
-        :row-key="(r: BatchItem) => r.id"
-        :checked-row-keys="dl.batchChecked"
+        :data="dl.list.items"
+        :row-key="(r: ListItemView) => r.index"
+        :checked-row-keys="dl.checked"
         :max-height="360"
         size="small"
         :bordered="true"
         :single-line="false"
         class="batch-table"
-        @update:checked-row-keys="(keys: DataTableRowKey[]) => (dl.batchChecked = keys as string[])"
+        @update:checked-row-keys="(keys: DataTableRowKey[]) => (dl.checked = keys as number[])"
       />
 
-      <!-- 解析失败显式清单（不只 toast） -->
-      <NAlert v-if="dl.batch.failures.length > 0" type="error" :bordered="false" class="fail-alert">
-        <template #header>以下 {{ dl.batch.failures.length }} 项解析失败（不会入队）</template>
-        <ul class="fail-list">
-          <li v-for="f in dl.batch.failures" :key="f.index">
-            <span class="tabular">第 {{ f.index }} 项</span>「{{ f.title }}」：{{ f.reason }}
-          </li>
-        </ul>
-      </NAlert>
-
-      <!-- 全局选项：只放类型/编码/音质（bilidowndown 优点） -->
+      <!-- 全局偏好：v1 批量统一画质/编码/音质（逐行覆盖待后端支持） -->
       <div class="global-options">
         <div class="opt">
-          <span class="field-label">下载类型</span>
-          <NSelect v-model:value="settings.batchType" size="small" :options="typeOptions" @update:show="(v: boolean) => setOverlay('g-type', v)" />
+          <span class="field-label">画质偏好（全局）</span>
+          <NSelect v-model:value="prefQnModel" size="small" :options="qnOptions" @update:show="(v: boolean) => setOverlay('g-qn', v)" />
         </div>
         <div class="opt">
           <span class="field-label">编码</span>
-          <NSelect v-model:value="settings.batchCodec" size="small" :options="codecOptions" @update:show="(v: boolean) => setOverlay('g-codec', v)" />
+          <NSelect v-model:value="dl.prefCodec" size="small" :options="CODEC_OPTIONS" @update:show="(v: boolean) => setOverlay('g-codec', v)" />
         </div>
         <div class="opt">
           <span class="field-label">音质</span>
-          <NSelect v-model:value="settings.batchAudio" size="small" :options="audioOptions" @update:show="(v: boolean) => setOverlay('g-audio', v)" />
+          <NSelect v-model:value="dl.prefAudio" size="small" :options="AUDIO_OPTIONS" @update:show="(v: boolean) => setOverlay('g-audio', v)" />
         </div>
       </div>
 
-      <!-- 批量选项：并发/命名/分层/跳过已完成 -->
+      <!-- 批量选项：并发/命名/分层/跳过已完成（随 opts 发送） -->
       <div class="batch-options">
         <div class="opt opt-narrow">
           <span class="field-label">并发</span>
-          <NInputNumber v-model:value="settings.concurrency" size="small" :min="1" :max="5" />
+          <NInputNumber v-model:value="session.concurrency" size="small" :min="1" :max="3" />
         </div>
         <div class="opt opt-wide">
           <span class="field-label">命名模板</span>
-          <NInput v-model:value="settings.nameTemplate" size="small" />
+          <NInput v-model:value="session.nameTemplate" size="small" />
         </div>
         <div class="opt opt-switch">
           <span class="field-label">按列表建子目录</span>
-          <NSwitch v-model:value="settings.listSubdir" size="small" />
+          <NSwitch v-model:value="session.listSubdir" size="small" />
+        </div>
+        <div class="opt opt-switch">
+          <span class="field-label">按 UP 主建子目录</span>
+          <NSwitch v-model:value="session.ownerSubdir" size="small" />
         </div>
         <div class="opt opt-switch">
           <span class="field-label">跳过已完成</span>
-          <NSwitch v-model:value="settings.skipCompleted" size="small" @update:value="recheckDownloaded" />
+          <NSwitch v-model:value="session.skipCompleted" size="small" @update:value="recheckDownloaded" />
         </div>
       </div>
       <div class="batch-preview-rows">
-        <p class="filename-row"><span class="field-label">命名预览</span><code class="filename-preview">{{ batchFilenamePreview }}</code></p>
-        <p class="filename-row"><span class="field-label">保存目录</span><code class="filename-preview">{{ batchDir() }}</code></p>
+        <p v-if="!isTauri" class="filename-row"><span class="field-label">命名预览</span><code class="filename-preview">{{ namePreview }}</code></p>
+        <p class="filename-row"><span class="field-label">保存目录</span><code class="filename-preview">{{ outDir }}{{ session.listSubdir && dl.list.title ? "（+ 列表同名子目录）" : "" }}</code></p>
       </div>
 
       <div class="preview-footer">
-        <span class="estimate tabular">已选 {{ batchCounts.checked }} 项 · 预计 {{ formatBytes(batchCounts.totalBytes) }}</span>
-        <NButton type="primary" :disabled="batchCounts.checked === 0" @click="batchConfirmShow = true">
+        <span class="estimate tabular">已选 {{ batchCounts.checked }} 项 · 大小以下载时探测为准</span>
+        <NButton type="primary" :disabled="batchCounts.checked === 0" :loading="dl.enqueueing" @click="batchConfirmShow = true">
           <template #icon><Icon name="download" :size="15" /></template>
           批量入队
         </NButton>
@@ -417,21 +437,21 @@ onMounted(() => {
       v-model:show="batchConfirmShow"
       overlay-key="batch-confirm"
       title="确认批量入队"
-      :body="`将入队 ${batchCounts.checked} 个视频，预计 ${formatBytes(batchCounts.totalBytes)}。`"
-      :hint="`保存到 ${batchDir()} · 并发 ${settings.concurrency}${batchCounts.skipped > 0 ? ` · 跳过 ${batchCounts.skipped} 个已完成` : ''}`"
+      :body="batchConfirmBody"
+      :hint="batchConfirmHint"
       confirm-text="确认入队"
       cancel-text="再想想"
       :danger="false"
       @confirm="enqueueBatch"
     />
 
-    <!-- 重复下载 ask/skip/continue -->
+    <!-- 重复下载 ask/skip/continue（后端身份检测） -->
     <ConfirmModal
       v-model:show="dupShow"
       overlay-key="duplicate"
       title="重复下载"
-      :body="`「${dl.single?.title ?? ''}」已在任务列表中${dupTask ? `（${dupTask.status === 'completed' ? '已完成' : '进行中'}）` : ''}。要继续加入一个新任务吗？`"
-      hint="也可在设置中把重复策略改为「跳过」或「继续」。"
+      :body="dupBody"
+      hint="取消 = 跳过本次入队；继续 = 强制新增任务。"
       confirm-text="继续下载"
       cancel-text="跳过"
       :danger="false"
@@ -561,15 +581,8 @@ onMounted(() => {
   margin-top: 8px;
 }
 
-.part-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.part-select {
-  width: 300px;
+.drm-alert {
+  margin-top: 12px;
 }
 
 .section-label {
@@ -588,72 +601,59 @@ onMounted(() => {
   color: var(--ink-3);
 }
 
-.quality-list {
+/* 真实返回流（视频高亮 accent 描边；音频次级）。 */
+.files-list {
   display: grid;
   gap: 6px;
 }
 
-/* 档位单选卡（BiliDesk 54px 行式）：选中 accent 描边 + 浅底；禁用置灰。 */
-.quality-radio {
+.file-row {
   display: flex;
   align-items: center;
-  width: 100%;
+  gap: 10px;
   padding: 9px 12px;
   border-radius: 6px;
   background: var(--control);
   box-shadow: inset 0 0 0 1px var(--stroke);
-  transition:
-    box-shadow var(--motion-t-med) var(--motion-ease-out),
-    background-color var(--motion-t-med) var(--motion-ease-out);
 }
 
-.quality-radio:hover:not(.n-radio--disabled) {
-  background: var(--control-hover);
-}
-
-.quality-radio.n-radio--checked {
+.file-row--video {
   background: color-mix(in srgb, var(--accent) 7%, var(--control));
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
-.quality-radio.n-radio--disabled {
-  opacity: 0.55;
-}
-
-.quality-radio :deep(.n-radio__label) {
-  flex: 1;
-  min-width: 0;
-}
-
-.quality-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.quality-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.file-quality {
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
 }
 
-.quality-meta {
+.file-codec {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-size {
   flex: none;
   font-size: 11.5px;
   color: var(--ink-2);
 }
 
-.audio-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0 0;
-  font-size: 11.5px;
-  color: var(--ink-3);
+.pref-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.opt {
+  display: grid;
+  gap: 5px;
 }
 
 .dir-card {
@@ -814,6 +814,11 @@ onMounted(() => {
   color: var(--ink-3);
 }
 
+.bi-date {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
 .fail-alert {
   margin-bottom: 12px;
 }
@@ -834,14 +839,9 @@ onMounted(() => {
   border-top: 1px solid var(--stroke);
 }
 
-.opt {
-  display: grid;
-  gap: 5px;
-}
-
 .batch-options {
   display: grid;
-  grid-template-columns: 90px 1fr auto auto;
+  grid-template-columns: 90px 1fr auto auto auto;
   gap: 12px;
   align-items: end;
   padding: 12px 0;
@@ -862,7 +862,8 @@ onMounted(() => {
 }
 
 @media (max-width: 860px) {
-  .global-options {
+  .global-options,
+  .pref-row {
     grid-template-columns: 1fr;
   }
   .batch-options {
@@ -879,7 +880,7 @@ onMounted(() => {
   .batch-preview-rows {
     border: 1px solid CanvasText;
   }
-  .quality-radio.n-radio--checked {
+  .file-row--video {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

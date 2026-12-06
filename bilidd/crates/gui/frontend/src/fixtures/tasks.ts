@@ -1,13 +1,14 @@
 // 任务夹具（设计 §7：排队/下载中/暂停/合并/完成/失败/未知总量/批量组）。
-// 纯静态数据 + 少量脚本标记（scriptFail/autoRetryIn），由 stores/tasks.ts 的引擎推进。
-import type { Task } from "../stores/tasks";
+// 纯静态数据 + 少量脚本标记（scriptFail/autoRetryIn），由 demo/backend.ts 的夹具引擎推进。
+// 仅浏览器降级使用；真 IPC 路径的任务数据来自后端 tasks_list。
+import type { DemoTask } from "../demo/types";
 
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 
-type Seed = Partial<Task> & Pick<Task, "id" | "title" | "up">;
+type Seed = Partial<DemoTask> & Pick<DemoTask, "id" | "title" | "up">;
 
-function mk(seed: Seed, now: number): Task {
+function mk(seed: Seed, now: number): DemoTask {
   return {
     kind: "single",
     bvid: "",
@@ -35,7 +36,7 @@ function mk(seed: Seed, now: number): Task {
 }
 
 /** 构建一份全新夹具（重置演示用）。时间戳相对当前时刻。 */
-export function buildTaskFixtures(): Record<string, Task> {
+export function buildTaskFixtures(): Record<string, DemoTask> {
   const now = Date.now();
   const min = 60_000;
   const list: Seed[] = [
@@ -60,11 +61,12 @@ export function buildTaskFixtures(): Record<string, Task> {
     { id: "t-fail-retry", title: "番剧：间谍过家家 第 12 话", up: "番剧搬运工", bvid: "BV1anime0", coverSeed: "anime", duration: 1440, status: "failed", failReason: "网络错误：连接被重置", autoRetryIn: 8, retries: 1, total: 220 * MiB, downloaded: 0.34 * 220 * MiB, createdAt: now - 12 * min },
     // 失败：不可自动重试（权限类错误，原因可见）
     { id: "t-fail-vip", title: "【8K】风光摄影 极致画质", up: "影像记录者", bvid: "BV1photo8k", coverSeed: "photo", duration: 900, status: "failed", failReason: "清晰度受限：该档位需要大会员登录", qn: 127, qnName: "8K 超高清", codec: "AV1", total: 900 * MiB, createdAt: now - 15 * min },
-    // 完成 ×2（其一与下载页「已下载示例」同 BV 同档位 → 档位置灰/重复检测）
+    // 完成 ×3（BV1demo001 与下载页「已下载示例」同 BV；BV1week03/BV1rust00 与批量清单条目同 BV → 身份化已下载检测）
+    { id: "t-done-week3", title: "美食探店 合集", up: "盗月社", bvid: "BV1week03", coverSeed: "week3", duration: 480, status: "completed", total: 180 * MiB, downloaded: 180 * MiB, createdAt: now - 40 * min, completedAt: now - 38 * min },
     { id: "t-done-city", title: "城市夜景延时摄影合集", up: "影像记录者", bvid: "BV1demo001", coverSeed: "done-city", duration: 754, status: "completed", total: 356 * MiB, downloaded: 356 * MiB, createdAt: now - 30 * min, completedAt: now - 28 * min },
     { id: "t-done-rust", title: "编程教程：Rust 入门到实践", up: "码农高天", bvid: "BV1rust00", coverSeed: "rust", duration: 5400, status: "completed", total: 1.1 * GiB, downloaded: 1.1 * GiB, createdAt: now - 60 * min, completedAt: now - 55 * min },
   ];
-  const out: Record<string, Task> = {};
+  const out: Record<string, DemoTask> = {};
   for (const seed of list) out[seed.id] = mk(seed, now);
   return out;
 }

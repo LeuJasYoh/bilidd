@@ -132,7 +132,7 @@ export const batchManifest: BatchManifest = {
     item(7, "BV1week07", "罗翔说刑法 合集", "罗翔说刑法", 1800, 1.6),
     item(8, "BV1week08", "影视飓风 画质评测", "影视飓风", 960, 1.4),
     item(9, "BV1week09", "充电专属：幕后花絮", "某 UP 主", 420, 0.8, { supported: false, reason: "充电专属视频，无法解析" }),
-    item(10, "BV1week10", "编程教程：Rust 入门到实践", "码农高天", 5400, 1.9, { downloaded: true }),
+    item(10, "BV1rust00", "编程教程：Rust 入门到实践", "码农高天", 5400, 1.9, { downloaded: true }),
     item(11, "BV1week11", "城市夜景延时摄影合集", "影像记录者", 754, 1.0),
     item(12, "BV1week12", "演唱会 全场中字", "音乐现场", 6600, 2.2),
   ],

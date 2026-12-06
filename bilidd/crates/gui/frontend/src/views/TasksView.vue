@@ -1,63 +1,47 @@
 <script setup lang="ts">
-// 任务页（重点屏）：总进度聚合 + 工具条（搜索防抖/状态筛选）+ 多选批量条 +
-// 原生任务表（冻结行序 D2/Argus holdOrderOnHover：指针在表内或遮罩打开→只刷值不重排，
-// 新行插前驱后，离开后才采用新序；排序点击更新 aria-sort 但冻结期间行位置不动）。
-// 表格不加 aria-live；完成/失败经 Toaster 单例 polite 播报；进度 300ms 节流不重播动画。
+// 任务页（重点屏）：直渲后端 TaskRow + aggregate（总进度/汇总文案全由 ui-logic 投影）。
+// 冻结行序（D2/Argus holdOrderOnHover）：指针在表内或遮罩打开→只刷值不重排，
+// 新行插「后端新序中的前驱」之后（前端等价调和 ui-logic::order::reconcile_ids），
+// 离开后才采用后端新序；排序/筛选/切表是显式意图→立即采用。
+// 控制为进程级全局语义：行/工具条按钮一律弹「全部」确认（v1 不做逐任务独立控制）。
+// 表格不加 aria-live；完成/失败经 Toaster 单例 polite 播报；进度 rAF 合并 patch 不重播动画。
 import { computed, reactive, ref, watch } from "vue";
-import { NButton, NCheckbox, NEmpty, NInput, NProgress, NSelect, NTooltip } from "naive-ui";
+import { NButton, NButtonGroup, NCheckbox, NEmpty, NInput, NSelect, NTooltip } from "naive-ui";
+import BatchStrip from "../components/BatchStrip.vue";
 import ConfirmModal from "../components/ConfirmModal.vue";
 import Icon from "../components/Icon.vue";
+import ProgressBar from "../components/ProgressBar.vue";
 import TaskRow, { type RowAction } from "../components/TaskRow.vue";
+import { isTauri } from "../ipc/client";
+import type { ControlScope, SortKey, TaskRow as TaskRowModel } from "../ipc/types";
 import {
-  aggregate,
-  cancelTask,
-  childrenOf,
-  liveIds,
-  pauseTask,
-  redownloadTask,
-  removeTasks,
-  resetDemo,
-  resumeTask,
-  retryTask,
-  search,
-  searchInput,
-  sortDir,
-  sortKey,
-  statusCounts,
-  statusFilter,
-  summaryText,
-  taskState,
-  toggleSort,
-  type SortKey,
-  type Task,
+  cleanTasks, clearFilters, completedTable, controlAll, openPath, resetDemo,
+  retryTask, search, searchInput, sortDir, sortKey, statusCounts, statusFilter,
+  taskState, toggleSort,
 } from "../stores/tasks";
+import { outDir } from "../stores/settings";
 import { overlayActive, navigate, setOverlay } from "../stores/ui";
-import { pushToast } from "../stores/toast";
-import { formatBytes, formatPercent } from "../utils/format";
-import { STATUS_META } from "../utils/status";
+import { STATUS_FILTERS, toneVar } from "../utils/status";
 
 // ---------- 冻结行序 ----------
 
 const pointerInside = ref(false);
 const frozen = computed(() => pointerInside.value || overlayActive.value);
+/** 显式用户意图（筛选/搜索/排序/切表）→ 下一次后端新序立即采用。 */
+let forceAdopt = false;
 
-/** 显示序（冻结时保持稳定）；单元格值直接读 store，持续刷新。 */
-const displayOrder = ref<string[]>([...liveIds.value]);
+const displayOrder = ref<string[]>([...taskState.order]);
 
-watch(liveIds, (ids) => {
-  if (!frozen.value) {
-    displayOrder.value = [...ids];
-    return;
-  }
-  // 冻结中：只增删，不重排。新行插到「新序中的前驱」之后（前驱不可见则向前找）。
-  const keep = new Set(ids);
-  const next = displayOrder.value.filter((id) => keep.has(id));
-  for (let i = 0; i < ids.length; i++) {
-    const id = ids[i];
+/** 前端等价调和（ui-logic::order::reconcile_ids）：保留既有相对顺序，新行插前驱后。 */
+function reconcile(previous: string[], fresh: string[]): string[] {
+  const keep = new Set(fresh);
+  const next = previous.filter((id) => keep.has(id));
+  for (let i = 0; i < fresh.length; i++) {
+    const id = fresh[i];
     if (next.includes(id)) continue;
     let pos = 0;
     for (let j = i - 1; j >= 0; j--) {
-      const k = next.indexOf(ids[j]);
+      const k = next.indexOf(fresh[j]);
       if (k >= 0) {
         pos = k + 1;
         break;
@@ -65,92 +49,64 @@ watch(liveIds, (ids) => {
     }
     next.splice(pos, 0, id);
   }
-  displayOrder.value = next;
+  return next;
+}
+
+watch(() => taskState.order, (ids) => {
+  if (!frozen.value || forceAdopt) {
+    displayOrder.value = [...ids];
+    forceAdopt = false;
+    return;
+  }
+  displayOrder.value = reconcile(displayOrder.value, ids);
 });
 
-// 离开表/关闭遮罩 → 采用新序。
+// 离开表/关闭遮罩 → 采用后端新序。
 watch(frozen, (v) => {
-  if (!v) displayOrder.value = [...liveIds.value];
+  if (!v) displayOrder.value = [...taskState.order];
 });
 
-// 筛选/搜索是显式用户意图：立即采用新序（不受冻结影响）。
-watch([statusFilter, search], () => {
-  displayOrder.value = [...liveIds.value];
+watch([statusFilter, search, sortKey, sortDir, completedTable], () => {
+  forceAdopt = true;
 });
 
-const displayRows = computed<Task[]>(() =>
-  displayOrder.value.map((id) => taskState.tasks[id]).filter((t): t is Task => Boolean(t)),
+const displayRows = computed<TaskRowModel[]>(() =>
+  displayOrder.value.map((id) => taskState.rows[id]).filter((t): t is TaskRowModel => Boolean(t)),
 );
 
-// ---------- 展开 / 多选 ----------
+/** 进行中的批量（batch 事件投影；summary 后 finished 移除）。 */
+const activeBatches = computed(() => Object.values(taskState.batches).filter((b) => !b.finished));
 
-const expanded = reactive(new Set<string>(["batch-weekly"]));
-
-function toggleExpand(id: string): void {
-  if (expanded.has(id)) expanded.delete(id);
-  else expanded.add(id);
-}
+// ---------- 多选 ----------
 
 const checked = reactive(new Set<string>());
 
-function rowChecked(t: Task): boolean {
-  if (t.kind === "batch") {
-    const cs = childrenOf(t);
-    return cs.length > 0 && cs.every((c) => checked.has(c.id));
-  }
-  return checked.has(t.id);
+function toggleRow(id: string, v: boolean): void {
+  if (v) checked.add(id);
+  else checked.delete(id);
 }
-
-function rowIndeterminate(t: Task): boolean {
-  if (t.kind !== "batch") return false;
-  const cs = childrenOf(t);
-  return cs.some((c) => checked.has(c.id)) && !cs.every((c) => checked.has(c.id));
-}
-
-function toggleRow(t: Task, v: boolean): void {
-  const ids = t.kind === "batch" ? childrenOf(t).map((c) => c.id) : [t.id];
-  for (const id of ids) {
-    if (v) checked.add(id);
-    else checked.delete(id);
-  }
-}
-
-/** 可见叶子行（全选=当前筛选可见项，BiliDesk 语义）。 */
-const visibleLeaves = computed<Task[]>(() => {
-  const out: Task[] = [];
-  for (const t of displayRows.value) {
-    if (t.kind === "batch") {
-      if (expanded.has(t.id)) out.push(...childrenOf(t));
-    } else {
-      out.push(t);
-    }
-  }
-  return out;
-});
 
 const allChecked = computed(
-  () => visibleLeaves.value.length > 0 && visibleLeaves.value.every((t) => checked.has(t.id)),
+  () => displayRows.value.length > 0 && displayRows.value.every((t) => checked.has(t.task_id)),
 );
 const someChecked = computed(
-  () => visibleLeaves.value.some((t) => checked.has(t.id)) && !allChecked.value,
+  () => displayRows.value.some((t) => checked.has(t.task_id)) && !allChecked.value,
 );
 
 function toggleAll(v: boolean): void {
-  for (const t of visibleLeaves.value) {
-    if (v) checked.add(t.id);
-    else checked.delete(t.id);
+  for (const t of displayRows.value) {
+    if (v) checked.add(t.task_id);
+    else checked.delete(t.task_id);
   }
 }
 
-const selectedLeaves = computed<Task[]>(() =>
-  [...checked].map((id) => taskState.tasks[id]).filter((t): t is Task => Boolean(t) && t.kind === "single"),
-);
+const selectedIds = computed(() => [...checked].filter((id) => taskState.rows[id]));
 
 function clearSelection(): void {
   checked.clear();
 }
 
-// ---------- 破坏性二次确认 ----------
+// ---------- 破坏性/全局控制二次确认 ----------
 
 const confirm = reactive({
   show: false,
@@ -162,12 +118,12 @@ const confirm = reactive({
 });
 let pendingAction: (() => void) | null = null;
 
-function ask(opts: { title: string; body: string; hint?: string; confirmText: string }, action: () => void): void {
+function ask(opts: { title: string; body: string; hint?: string; confirmText: string; danger?: boolean }, action: () => void): void {
   confirm.title = opts.title;
   confirm.body = opts.body;
   confirm.hint = opts.hint ?? "";
   confirm.confirmText = opts.confirmText;
-  confirm.danger = true;
+  confirm.danger = opts.danger ?? true;
   pendingAction = action;
   confirm.show = true;
 }
@@ -177,122 +133,116 @@ function onConfirm(): void {
   pendingAction = null;
 }
 
-function askCancel(t: Task): void {
-  const n = t.kind === "batch" ? childrenOf(t).length : 1;
-  ask(
-    {
-      title: n > 1 ? `取消 ${n} 个任务？` : "取消下载？",
-      body: `「${t.title}」${n > 1 ? `及其 ${n} 个子任务` : ""}将被取消，已下载的部分会被删除。`,
-      hint: "取消不等于失败；暂停可保留断点。",
-      confirmText: "取消下载",
-    },
-    () => cancelTask(t.id),
-  );
+/** 全局控制确认：UI 明示「全部」（driver 单进程共享控制，scope 仅定位）。 */
+function askControl(action: "pause" | "resume" | "cancel", scope: ControlScope, triggerTitle?: string): void {
+  const via = triggerTitle ? `「${triggerTitle}」的按钮触发进程级控制：` : "";
+  if (action === "pause") {
+    ask(
+      {
+        title: "暂停全部运行任务？",
+        body: `${via}将暂停全部正在下载/排队的任务（断点保留，可随时恢复）。`,
+        confirmText: "暂停全部",
+        danger: false,
+      },
+      () => void controlAll("pause", scope),
+    );
+  } else if (action === "resume") {
+    ask(
+      {
+        title: "恢复全部任务？",
+        body: `${via}将恢复全部已暂停的任务，按并发槽位继续下载。`,
+        confirmText: "恢复全部",
+        danger: false,
+      },
+      () => void controlAll("resume", scope),
+    );
+  } else {
+    ask(
+      {
+        title: "取消全部运行任务？",
+        body: `${via}将取消全部进行中/排队/暂停的任务，已下载的部分会被删除。`,
+        hint: "取消不等于失败；暂停可保留断点。",
+        confirmText: "取消全部",
+      },
+      () => void controlAll("cancel", scope),
+    );
+  }
 }
 
 function askRemove(ids: string[]): void {
   ask(
     {
       title: `删除 ${ids.length} 条记录？`,
-      body: "将从任务列表移除所选记录。",
-      hint: "演示模式：不会删除真实文件。",
+      body: "将从任务列表移除所选记录（tasks_clean）。",
+      hint: "不会删除已下载的文件。",
       confirmText: "删除",
     },
     () => {
-      removeTasks(ids);
+      void cleanTasks(ids);
       clearSelection();
     },
   );
 }
 
-// ---------- 行操作 / 批量操作 ----------
+// ---------- 行操作 ----------
 
-function onAction(t: Task, kind: RowAction): void {
+function onAction(t: TaskRowModel, kind: RowAction): void {
+  const scope: ControlScope = { scope: "task", value: t.task_id };
   switch (kind) {
     case "pause":
-      pauseTask(t.id);
+      askControl("pause", scope, t.title);
       break;
     case "resume":
-      resumeTask(t.id);
-      break;
-    case "retry":
-      if (t.kind === "batch") {
-        for (const c of childrenOf(t)) if (c.status === "failed") retryTask(c.id);
-      } else {
-        retryTask(t.id);
-      }
+      askControl("resume", scope, t.title);
       break;
     case "cancel":
-      askCancel(t);
+      askControl("cancel", scope, t.title);
+      break;
+    case "retry":
+    case "redownload":
+      void retryTask(t.task_id);
       break;
     case "open-file":
-      pushToast("info", "打开文件", "浏览器演示：需在桌面端调用系统打开");
+      void openPath(outDir.value);
       break;
     case "open-dir":
-      pushToast("info", "打开目录", t.dir);
-      break;
-    case "redownload":
-      redownloadTask(t.id);
+      void openPath(outDir.value);
       break;
     case "remove":
-      askRemove([t.id]);
+      askRemove([t.task_id]);
       break;
   }
-}
-
-function batchPause(): void {
-  for (const t of selectedLeaves.value) pauseTask(t.id);
-}
-function batchResume(): void {
-  for (const t of selectedLeaves.value) resumeTask(t.id);
-}
-function batchCancel(): void {
-  const ids = selectedLeaves.value.map((t) => t.id);
-  ask(
-    {
-      title: `取消 ${ids.length} 个任务？`,
-      body: "所选任务将被取消，已下载的部分会被删除。",
-      hint: "取消不等于失败；暂停可保留断点。",
-      confirmText: "取消下载",
-    },
-    () => {
-      for (const id of ids) cancelTask(id);
-      clearSelection();
-    },
-  );
-}
-function batchRemove(): void {
-  askRemove(selectedLeaves.value.map((t) => t.id));
 }
 
 // ---------- 工具条 ----------
 
 const statusOptions = computed(() => {
   const c = statusCounts.value;
+  const all = { label: `全部状态`, value: "all" as const };
+  if (completedTable.value) {
+    return [all, { label: `已完成（${c.Completed ?? 0}）`, value: "Completed" as const }];
+  }
   return [
-    { label: "全部状态", value: "all" },
-    { label: `下载中（${c.downloading}）`, value: "downloading" },
-    { label: `排队中（${c.queued}）`, value: "queued" },
-    { label: `已暂停（${c.paused}）`, value: "paused" },
-    { label: `合并中（${c.merging}）`, value: "merging" },
-    { label: `已完成（${c.completed}）`, value: "completed" },
-    { label: `失败（${c.failed}）`, value: "failed" },
+    all,
+    ...STATUS_FILTERS.filter((s) => s.value !== "Completed").map((s) => ({
+      label: `${s.label}（${c[s.value] ?? 0}）`,
+      value: s.value,
+    })),
   ];
 });
 
 const filtering = computed(() => statusFilter.value !== "all" || search.value !== "");
 
-function clearFilters(): void {
-  statusFilter.value = "all";
-  searchInput.value = "";
-  search.value = "";
-}
-
-const chips = computed(() =>
-  (Object.keys(STATUS_META) as (keyof typeof STATUS_META)[])
-    .map((k) => ({ key: k, ...STATUS_META[k], count: statusCounts.value[k] }))
-    .filter((x) => x.count > 0),
-);
+const chips = computed(() => {
+  const a = taskState.aggregate;
+  return [
+    { key: "queued", label: "排队中", count: a.queued, color: toneVar("queued") },
+    { key: "active", label: "进行中", count: a.running, color: toneVar("active") },
+    { key: "paused", label: "已暂停", count: a.paused, color: toneVar("paused") },
+    { key: "failed", label: "失败", count: a.failed, color: toneVar("failed") },
+    { key: "completed", label: "已完成", count: a.finished, color: toneVar("completed") },
+  ].filter((x) => x.count > 0);
+});
 
 // ---------- 排序表头 ----------
 
@@ -311,9 +261,9 @@ function sortIcon(key: SortKey): string {
     <header class="page-head">
       <div>
         <h1 class="page-title">任务</h1>
-        <p class="page-sub tabular">{{ summaryText }}</p>
+        <p class="page-sub tabular">{{ taskState.aggregate.summary_text }}</p>
       </div>
-      <NTooltip trigger="hover">
+      <NTooltip v-if="!isTauri" trigger="hover">
         <template #trigger>
           <NButton quaternary size="small" @click="resetDemo">
             <template #icon><Icon name="refresh" :size="14" /></template>
@@ -324,33 +274,51 @@ function sortIcon(key: SortKey): string {
       </NTooltip>
     </header>
 
-    <!-- 总进度（批量聚合：完成数/总数 + 字节口径 + 各状态计数） -->
+    <!-- 总进度（后端 aggregate：完成数/总数 + 字节口径 + 各状态计数） -->
     <div class="aggregate-card">
       <div class="aggregate-top">
         <span class="aggregate-label">总进度</span>
-        <span class="aggregate-percent tabular">{{ formatPercent(aggregate.percent) }}</span>
-        <span class="aggregate-bytes tabular">{{ formatBytes(aggregate.downloaded) }} / {{ formatBytes(aggregate.total) }}</span>
-        <span class="aggregate-done tabular">完成 {{ aggregate.finished }}/{{ aggregate.count }}</span>
+        <span class="aggregate-percent tabular">{{ taskState.aggregate.percent_text }}</span>
+        <span class="aggregate-bytes tabular">{{ taskState.aggregate.downloaded_text }} / {{ taskState.aggregate.total_text }}</span>
+        <span class="aggregate-done tabular">完成 {{ taskState.aggregate.finished }}/{{ taskState.aggregate.total }}</span>
       </div>
-      <NProgress
-        type="line"
-        :percentage="aggregate.percent"
+      <ProgressBar
+        :value="taskState.aggregate.percent"
         :height="6"
-        :border-radius="3"
-        :show-indicator="false"
         color="var(--accent)"
-        aria-label="全部任务总进度"
+        label="全部任务总进度"
       />
       <div class="aggregate-chips">
         <span v-for="chip in chips" :key="chip.key" class="chip">
-          <span class="chip-dot" :style="{ background: chip.colorVar }" aria-hidden="true"></span>
+          <span class="chip-dot" :style="{ background: chip.color }" aria-hidden="true"></span>
           {{ chip.label }} <b class="tabular">{{ chip.count }}</b>
         </span>
       </div>
     </div>
 
-    <!-- 工具条：搜索（防抖 250ms）+ 状态筛选 + 冻结提示 -->
+    <!-- 批量进度（batch 事件；后端 BatchProgress 投影） -->
+    <BatchStrip v-for="b in activeBatches" :key="b.batchId" :info="b" />
+
+    <!-- 工具条：表切换 + 搜索（防抖 250ms）+ 状态筛选 + 全局控制 + 冻结提示 -->
     <div class="tasks-toolbar">
+      <NButtonGroup size="small" role="group" aria-label="任务表切换">
+        <NButton
+          :type="completedTable ? 'default' : 'primary'"
+          :secondary="completedTable"
+          :aria-pressed="!completedTable"
+          @click="completedTable = false"
+        >
+          进行中
+        </NButton>
+        <NButton
+          :type="completedTable ? 'primary' : 'default'"
+          :secondary="!completedTable"
+          :aria-pressed="completedTable"
+          @click="completedTable = true"
+        >
+          已完成
+        </NButton>
+      </NButtonGroup>
       <NInput
         v-model:value="searchInput"
         size="small"
@@ -376,30 +344,45 @@ function sortIcon(key: SortKey): string {
         </span>
       </Transition>
       <span class="toolbar-spacer"></span>
-      <span class="visible-count tabular">{{ displayRows.length }} 组 / {{ visibleLeaves.length }} 项</span>
+      <NTooltip trigger="hover">
+        <template #trigger>
+          <NButton size="tiny" secondary aria-label="暂停全部运行任务" @click="askControl('pause', { scope: 'all' })">
+            <template #icon><Icon name="pause" :size="12" /></template>
+            暂停全部
+          </NButton>
+        </template>
+        进程级控制：暂停全部正在下载/排队的任务（断点保留）
+      </NTooltip>
+      <NTooltip trigger="hover">
+        <template #trigger>
+          <NButton size="tiny" secondary aria-label="恢复全部任务" @click="askControl('resume', { scope: 'all' })">
+            <template #icon><Icon name="play" :size="12" /></template>
+            恢复全部
+          </NButton>
+        </template>
+        进程级控制：恢复全部已暂停的任务
+      </NTooltip>
+      <NTooltip trigger="hover">
+        <template #trigger>
+          <NButton size="tiny" secondary type="warning" aria-label="取消全部运行任务" @click="askControl('cancel', { scope: 'all' })">
+            <template #icon><Icon name="x" :size="12" /></template>
+            取消全部
+          </NButton>
+        </template>
+        进程级控制：取消全部运行任务（删除半成品）
+      </NTooltip>
     </div>
 
     <!-- 多选批量操作条 -->
     <Transition name="fade">
-      <div v-if="selectedLeaves.length > 0" class="batch-bar">
-        <span class="batch-count tabular">已选 {{ selectedLeaves.length }} 项</span>
-        <NButton size="tiny" secondary @click="batchPause">
-          <template #icon><Icon name="pause" :size="12" /></template>
-          暂停
-        </NButton>
-        <NButton size="tiny" secondary @click="batchResume">
-          <template #icon><Icon name="play" :size="12" /></template>
-          恢复
-        </NButton>
-        <NButton size="tiny" secondary type="warning" @click="batchCancel">
-          <template #icon><Icon name="x" :size="12" /></template>
-          取消
-        </NButton>
-        <NButton size="tiny" secondary type="error" @click="batchRemove">
+      <div v-if="selectedIds.length > 0" class="batch-bar">
+        <span class="batch-count tabular">已选 {{ selectedIds.length }} 项</span>
+        <NButton size="tiny" secondary type="error" @click="askRemove(selectedIds)">
           <template #icon><Icon name="trash" :size="12" /></template>
-          删除
+          删除记录
         </NButton>
         <NButton size="tiny" quaternary @click="clearSelection">清除选择</NButton>
+        <span class="batch-hint">暂停/恢复/取消为进程级全局控制，请用工具条按钮</span>
       </div>
     </Transition>
 
@@ -459,31 +442,17 @@ function sortIcon(key: SortKey): string {
           </tr>
         </thead>
         <tbody>
-          <template v-for="row in displayRows" :key="row.id">
-            <TaskRow
-              :task="row"
-              :checked="rowChecked(row)"
-              :indeterminate="rowIndeterminate(row)"
-              :expanded="expanded.has(row.id)"
-              @toggle-check="(v: boolean) => toggleRow(row, v)"
-              @toggle-expand="toggleExpand(row.id)"
-              @action="(kind: RowAction) => onAction(row, kind)"
-            />
-            <template v-if="row.kind === 'batch' && expanded.has(row.id)">
-              <TaskRow
-                v-for="child in childrenOf(row)"
-                :key="child.id"
-                :task="child"
-                is-child
-                :checked="checked.has(child.id)"
-                @toggle-check="(v: boolean) => toggleRow(child, v)"
-                @action="(kind: RowAction) => onAction(child, kind)"
-              />
-            </template>
-          </template>
+          <TaskRow
+            v-for="row in displayRows"
+            :key="row.task_id"
+            :task="row"
+            :checked="checked.has(row.task_id)"
+            @toggle-check="(v: boolean) => toggleRow(row.task_id, v)"
+            @action="(kind: RowAction) => onAction(row, kind)"
+          />
         </tbody>
       </table>
-      <NEmpty v-else :description="filtering ? '没有匹配的任务' : '还没有下载任务'" class="tasks-empty">
+      <NEmpty v-else :description="filtering ? '没有匹配的任务' : completedTable ? '还没有已完成的任务' : '还没有下载任务'" class="tasks-empty">
         <template #extra>
           <div class="empty-actions">
             <NButton v-if="filtering" size="small" @click="clearFilters">清除筛选</NButton>
@@ -496,6 +465,8 @@ function sortIcon(key: SortKey): string {
       </NEmpty>
     </div>
 
+    <p v-if="taskState.error" class="field-error" role="alert">{{ taskState.error }}</p>
+
     <ConfirmModal
       v-model:show="confirm.show"
       :title="confirm.title"
@@ -503,7 +474,7 @@ function sortIcon(key: SortKey): string {
       :hint="confirm.hint"
       :confirm-text="confirm.confirmText"
       cancel-text="再想想"
-      danger
+      :danger="confirm.danger"
       @confirm="onConfirm"
     />
   </section>
@@ -583,10 +554,11 @@ function sortIcon(key: SortKey): string {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .tasks-search {
-  width: 240px;
+  width: 220px;
 }
 
 .tasks-filter {
@@ -609,12 +581,6 @@ function sortIcon(key: SortKey): string {
   flex: 1;
 }
 
-.visible-count {
-  font-size: 11.5px;
-  color: var(--ink-3);
-  white-space: nowrap;
-}
-
 .batch-bar {
   display: flex;
   align-items: center;
@@ -630,6 +596,12 @@ function sortIcon(key: SortKey): string {
   font-weight: 600;
   color: var(--accent);
   margin-right: 4px;
+}
+
+.batch-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--ink-3);
 }
 
 .table-wrap {
@@ -729,7 +701,7 @@ function sortIcon(key: SortKey): string {
 }
 
 .col-actions {
-  width: 110px;
+  width: 120px;
 }
 
 .tasks-empty {

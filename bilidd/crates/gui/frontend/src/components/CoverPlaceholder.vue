@@ -1,15 +1,24 @@
 <script setup lang="ts">
-// 封面占位（72×60 任务行 / 160×100 预览卡）：种子哈希决定渐变配色。
-// 颜色由令牌 color-mix 派生（不写死）；时长徽标不透明底（BiliDesk：压在封面上的控件必须不透明）。
-import { computed } from "vue";
+// 封面：后端 cover_url 有则显示真图（加载失败回退占位），否则种子哈希渐变占位。
+// 颜色由令牌 color-mix 派生（不写死）；时长徽标用后端 duration_text（不透明底，BiliDesk）。
+import { computed, ref, watch } from "vue";
 import Icon from "./Icon.vue";
-import { formatDuration } from "../utils/format";
 
-const props = withDefaults(defineProps<{ seed: string; w?: number; h?: number; duration?: number }>(), {
-  w: 72,
-  h: 60,
-  duration: 0,
-});
+const props = withDefaults(
+  defineProps<{
+    seed: string;
+    w?: number;
+    h?: number;
+    src?: string | null;
+    durationText?: string;
+  }>(),
+  { w: 72, h: 60, src: null, durationText: "" },
+);
+
+const failed = ref(false);
+watch(() => props.src, () => { failed.value = false; });
+
+const showImage = computed(() => Boolean(props.src) && !failed.value);
 
 const palette = ["--accent", "--brand", "--status-merging", "--status-active", "--status-paused", "--status-completed"];
 
@@ -36,8 +45,17 @@ const iconSize = computed(() => Math.round(Math.min(props.w, props.h) * 0.36));
 
 <template>
   <div class="cover" :style="style" aria-hidden="true">
-    <Icon name="film" :size="iconSize" class="cover-icon" />
-    <span v-if="duration > 0" class="cover-duration tabular">{{ formatDuration(duration) }}</span>
+    <img
+      v-if="showImage"
+      class="cover-img"
+      :src="src ?? undefined"
+      alt=""
+      loading="lazy"
+      referrerpolicy="no-referrer"
+      @error="failed = true"
+    />
+    <Icon v-else name="film" :size="iconSize" class="cover-icon" />
+    <span v-if="durationText" class="cover-duration tabular">{{ durationText }}</span>
   </div>
 </template>
 
@@ -55,6 +73,14 @@ const iconSize = computed(() => Math.round(Math.min(props.w, props.h) * 0.36));
     color-mix(in srgb, var(--cv2) 12%, var(--layer))
   );
   box-shadow: inset 0 0 0 1px var(--stroke);
+}
+
+.cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .cover-icon {

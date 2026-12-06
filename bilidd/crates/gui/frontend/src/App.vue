@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// bilidd GUI shell（静态 demo）：自绘标题栏 48px + 图标轨导航 + 页面常驻（v-show 切显隐）+ 状态栏。
+// bilidd GUI shell：自绘标题栏 48px + 图标轨导航 + 页面常驻（v-show 切显隐）+ 状态栏。
 // NConfigProvider 消费 naive-theme.ts（令牌注入，浅深两套）；主题/动画三态见 stores/theme.ts。
-// 匿名可用：未登录也能看下载/任务页（夹具数据）；登录走模态（账号胶囊触发）。
-// 浏览器预览（无 Tauri）全走 mock；isTauri 时 demo 也先不接真 IPC（G4 接入）。
+// 匿名可用：未登录也能看下载/任务页；登录走模态（账号胶囊触发）。
+// G4：isTauri → 真 IPC（stores 统一走 invoke/listen）；浏览器预览 → 动态加载 demo mock 后端（夹具降级）。
 import { onMounted } from "vue";
 import { darkTheme, dateZhCN, NConfigProvider, NInput, zhCN } from "naive-ui";
 import Icon from "./components/Icon.vue";
@@ -10,15 +10,16 @@ import LoginModal from "./components/LoginModal.vue";
 import NavRail from "./components/NavRail.vue";
 import StatusBar from "./components/StatusBar.vue";
 import Toaster from "./components/Toaster.vue";
+import { isTauri } from "./ipc/client";
 import { darkOverrides, lightOverrides } from "./naive-theme";
+import { initAccount } from "./stores/account";
+import { initSettings } from "./stores/settings";
 import { effectiveDark } from "./stores/theme";
-import { searchInput, startEngine } from "./stores/tasks";
+import { initTasksStore, searchInput } from "./stores/tasks";
 import { currentView, navigate } from "./stores/ui";
 import DownloadView from "./views/DownloadView.vue";
 import SettingsView from "./views/SettingsView.vue";
 import TasksView from "./views/TasksView.vue";
-
-const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function windowAction(action: "minimize" | "toggleMaximize" | "close"): Promise<void> {
   if (!isTauri) return;
@@ -52,7 +53,14 @@ function onTitleSearchKey(e: KeyboardEvent): void {
   navigate("tasks");
 }
 
-onMounted(startEngine);
+onMounted(async () => {
+  // 浏览器降级：先装 mock 后端（命令/事件与真后端同契约），stores 再初始化。
+  if (!isTauri) {
+    const demo = await import("./demo/backend");
+    demo.install();
+  }
+  await Promise.all([initSettings(), initAccount(), initTasksStore()]);
+});
 </script>
 
 <template>
@@ -67,7 +75,7 @@ onMounted(startEngine);
         <div class="titlebar-brand" data-tauri-drag-region>
           <span class="brand-icon"><Icon name="tv" :size="18" /></span>
           <span class="brand-name" data-tauri-drag-region>bilidd</span>
-          <span class="brand-tag">demo</span>
+          <span v-if="!isTauri" class="brand-tag">demo</span>
         </div>
         <div class="titlebar-search">
           <NInput

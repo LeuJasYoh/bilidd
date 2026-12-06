@@ -1,26 +1,28 @@
 <script setup lang="ts">
-// 底部状态栏：连接/账号 · ffmpeg 来源 · 全局限速 · 运行任务数 + 主题切换。
-// demo 占位口径：浏览器预览=夹具数据；isTauri 时也先走 mock（G4 接真 IPC）。
+// 底部状态栏：连接态/账号 · ffmpeg 来源 · 全局限速 · 运行任务数 + 主题切换。
+// 真 IPC：ffmpeg/限速读 config_show 生效值；运行数 = 后端 aggregate.running。
+// 浏览器预览：demo mock 后端同口径（夹具数据）。
 import { computed } from "vue";
 import Icon from "./Icon.vue";
 import ThemeToggle from "./ThemeToggle.vue";
+import { isTauri } from "../ipc/client";
 import { account } from "../stores/account";
-import { settings } from "../stores/settings";
+import { configState } from "../stores/settings";
 import { activeCount } from "../stores/tasks";
 
-const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-const limitText = computed(() => (settings.speedLimit > 0 ? `${settings.speedLimit} MiB/s` : "不限速"));
-const ffmpegText = computed(() =>
-  settings.ffmpegSource === "bundled" ? "内置（演示）" : settings.ffmpegSource === "path" ? "PATH" : "自定义",
-);
+const limitText = computed(() => configState.rows.limit_rate?.display ?? "不限速");
+const ffmpegText = computed(() => {
+  const row = configState.rows.ffmpeg_path;
+  if (!row) return "自动探测";
+  return row.value == null ? "自动探测" : "自定义路径";
+});
 </script>
 
 <template>
   <footer class="statusbar">
     <span class="sb-item">
       <span class="sb-dot" aria-hidden="true"></span>
-      {{ isTauri ? "夹具演示 · IPC 未接入" : "浏览器预览 · 夹具数据" }}
+      {{ isTauri ? "已连接后端 · 真 IPC" : "浏览器预览 · 夹具数据" }}
     </span>
     <span class="sb-sep" aria-hidden="true"></span>
     <span class="sb-item"><Icon name="user" :size="12" />{{ account.loggedIn ? account.uname : "未登录" }}</span>

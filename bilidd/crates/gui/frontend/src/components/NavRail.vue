@@ -2,9 +2,10 @@
 // 左侧图标轨（56–64px，stanzhai/BiliDesk 实证）：图标 + 10.5px 文字；
 // 任务项带运行数徽标；底部账号胶囊（未登录→登录模态；已登录→账号弹出菜单）。
 // 导航语义：nav + a[aria-current=page]（不用 tabs，Web#1）。窄窗收纯图标（CSS）。
-import { NButton, NPopover, NTag } from "naive-ui";
+import { NButton, NPopover, NTooltip } from "naive-ui";
 import Icon from "./Icon.vue";
-import { account, logout } from "../stores/account";
+import { isTauri } from "../ipc/client";
+import { account, logout, refreshCredentials } from "../stores/account";
 import { activeCount } from "../stores/tasks";
 import { currentView, loginOpen, navigate, setOverlay, type ViewId } from "../stores/ui";
 
@@ -52,21 +53,26 @@ function linkLabel(id: ViewId, label: string): string {
           <button type="button" class="account-btn" :aria-label="`账号：${account.uname}，点击打开账号菜单`">
             <span class="avatar avatar--on">
               {{ account.uname.slice(0, 1) }}
-              <span v-if="account.vip" class="vip-dot" title="大会员"><Icon name="crown" :size="9" /></span>
             </span>
             <span class="account-name">{{ account.uname }}</span>
           </button>
         </template>
         <div class="account-pop">
-          <p class="account-pop-name">
-            {{ account.uname }}
-            <NTag v-if="account.vip" size="small" :bordered="false" class="vip-tag">大会员</NTag>
-          </p>
-          <p class="account-pop-mid tabular">UID {{ account.mid }}</p>
-          <NButton size="small" quaternary block @click="logout">
-            <template #icon><Icon name="logout" :size="14" /></template>
-            退出登录
+          <p class="account-pop-name">{{ account.uname }}</p>
+          <p class="account-pop-mid tabular">UID {{ account.mid ?? "—" }}</p>
+          <NButton size="small" quaternary block @click="refreshCredentials">
+            <template #icon><Icon name="refresh" :size="14" /></template>
+            刷新凭证
           </NButton>
+          <NTooltip trigger="hover" :disabled="!isTauri">
+            <template #trigger>
+              <NButton size="small" quaternary block :disabled="isTauri" @click="logout">
+                <template #icon><Icon name="logout" :size="14" /></template>
+                退出登录
+              </NButton>
+            </template>
+            当前版本后端未提供退出登录命令；凭证文件位于数据目录
+          </NTooltip>
         </div>
       </NPopover>
       <button v-else type="button" class="account-btn" aria-label="未登录，点击登录" @click="loginOpen = true">
@@ -210,20 +216,6 @@ function linkLabel(id: ViewId, label: string): string {
   border: 1.5px dashed transparent;
 }
 
-.vip-dot {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  display: grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--brand);
-  color: #fff;
-  box-shadow: 0 0 0 2px var(--window-bg);
-}
-
 .account-name {
   max-width: 52px;
   overflow: hidden;
@@ -247,11 +239,6 @@ function linkLabel(id: ViewId, label: string): string {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
-}
-
-.vip-tag {
-  color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
 }
 
 .account-pop-mid {

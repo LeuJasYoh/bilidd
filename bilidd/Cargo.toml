@@ -13,6 +13,8 @@ members = [
     "crates/driver",
     "crates/cli",
     "crates/probe",
+    "crates/ui-logic",
+    "crates/gui",
 ]
 
 [workspace.package]

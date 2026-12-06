@@ -1,0 +1,5 @@
+# Tauri dev 文件监听忽略（语法同 .gitignore，路径相对本目录 = Tauri app dir）。
+# 前端依赖/构建产物由 Vite 自己 watch，避免触发 Rust 重编译风暴。
+frontend/node_modules/
+frontend/dist/
+gen/

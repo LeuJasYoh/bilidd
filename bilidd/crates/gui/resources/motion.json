@@ -1,0 +1,6 @@
+{
+  "$comment": "动效令牌单一源（D5/R3）：motion 独立块，不塞进颜色表。数值单位 ms。",
+  "t-med": 167,
+  "t-slow": 250,
+  "ease-out": "cubic-bezier(0.1, 0.9, 0.2, 1)"
+}

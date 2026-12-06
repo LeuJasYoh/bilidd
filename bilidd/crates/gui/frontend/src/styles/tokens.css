@@ -1,0 +1,80 @@
+/* 本文件由 bilidd/scripts/gen-theme.mjs 生成，请勿手改。
+ * 源：crates/gui/resources/theme.json + motion.json（D5 令牌单一源）。 */
+
+:root {
+  /* 默认跟随系统；data-theme=light|dark 显式覆盖。 */
+  color-scheme: light dark;
+
+  /* 排版 */
+  --font-size: 13px;
+  --line-height: 1.4;
+  --font-sans: "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+
+  /* 布局（px） */
+  --layout-unit: 16px;
+  --layout-toolbar-height: 48px;
+  --layout-caption-width: 46px;
+  --layout-caption-height: 32px;
+  --layout-search-width: 480px;
+  --layout-sidebar-min: 200px;
+  --layout-sidebar-max: 320px;
+  --layout-rail: 48px;
+
+  /* 颜色：light-dark(浅, 深)；浅深键集合由生成脚本校验一致。 */
+  --accent: light-dark(#00AEEC, #4CC2FF);
+  --on-accent: light-dark(#FFFFFF, #00212E);
+  --brand: light-dark(#FB7299, #FF8FB3);
+  --ink: light-dark(#1B1B1B, #FFFFFF);
+  --ink-2: light-dark(#5C5C5C, #C7C7C7);
+  --ink-3: light-dark(#8A8A8A, #9A9A9A);
+  --window-bg: light-dark(#F3F3F3, #202020);
+  --layer: light-dark(#FFFFFF, #2B2B2B);
+  --layer-strong: light-dark(#FAFAFA, #323232);
+  --hover: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.06));
+  --hover-strong: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.10));
+  --press: light-dark(rgba(0, 0, 0, 0.03), rgba(255, 255, 255, 0.03));
+  --stroke: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.08));
+  --stroke-strong: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.16));
+  --control: light-dark(#FFFFFF, #2B2B2B);
+  --control-hover: light-dark(#F9F9F9, #383838);
+  --flyout: light-dark(#FFFFFF, #2B2B2B);
+  --scrim: light-dark(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.50));
+  --danger: light-dark(#D13438, #FF6B6B);
+  --on-danger: light-dark(#FFFFFF, #2A0000);
+  --scroll-thumb: light-dark(rgba(0, 0, 0, 0.35), rgba(255, 255, 255, 0.35));
+  --status-queued: light-dark(#8A8A8A, #9A9A9A);
+  --status-active: light-dark(#00AEEC, #4CC2FF);
+  --status-paused: light-dark(#C27C0E, #E0A030);
+  --status-merging: light-dark(#7B5BC4, #B39DDB);
+  --status-completed: light-dark(#2E7D32, #4ADE80);
+  --status-failed: light-dark(#D13438, #FF6B6B);
+  --progress-track: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.10));
+  --focus-ring: light-dark(#00AEEC, #4CC2FF);
+
+  /* 动效（R3：独立块，不塞进颜色表） */
+  --motion-t-med: 167ms;
+  --motion-t-slow: 250ms;
+  --motion-ease-out: cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* 动画三态：默认 system（尊重 prefers-reduced-motion）；data-motion=on/off 由应用显式覆盖。 */
+[data-motion="off"] {
+  --motion-t-med: 0ms;
+  --motion-t-slow: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="on"]) {
+    --motion-t-med: 0ms;
+    --motion-t-slow: 0ms;
+  }
+}

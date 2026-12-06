@@ -1,0 +1,11 @@
+[package]
+name = "ui-logic"
+description = "bilidd GUI 视图逻辑：纯 Rust 投影（格式化/列/筛选/排序/进度/行序/偏好），只依赖 contract+serde"
+version.workspace = true
+edition.workspace = true
+
+# D1 依赖白名单：只允许 contract + serde(+serde_json)，不依赖 driver/store/tauri/net。
+[dependencies]
+contract = { path = "../contract" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

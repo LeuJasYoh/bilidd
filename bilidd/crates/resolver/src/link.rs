@@ -77,8 +77,31 @@ pub fn classify(input: &str) -> Result<LinkTarget> {
     if let Some(target) = classify_bare_id(trimmed) {
         return Ok(target);
     }
-    let url = normalize_url(trimmed).ok_or_else(|| unsupported(input))?;
+    let url = match normalize_url(trimmed) {
+        Some(url) => url,
+        // 分享文案（标题+链接）整段 parse 失败时，抽内嵌链接再试。
+        None => normalize_url(&extract_embedded_url(trimmed).ok_or_else(|| unsupported(input))?)
+            .ok_or_else(|| unsupported(input))?,
+    };
     classify_url(&url, input)
+}
+
+/// 分享文案容错：B站客户端/网页「复制链接」常带标题文案（如
+/// 「【标题】 https://www.bilibili.com/video/BV…?share_source=copy_web」）。
+/// 整段不是合法 URL 时，从文本里抽第一个链接 token：取最早出现的 scheme/域名标记，
+/// 向后只收 ASCII 非空白字符（B站链接均 ASCII；遇中文/空白即停，避免把后续文案粘进 path）。
+pub fn extract_embedded_url(text: &str) -> Option<String> {
+    const MARKERS: [&str; 4] = ["https://", "http://", "b23.tv/", "bilibili.com/"];
+    let start = MARKERS.iter().filter_map(|m| text.find(m)).min()?;
+    let token: String = text[start..]
+        .chars()
+        .take_while(|c| c.is_ascii() && !c.is_whitespace())
+        .collect();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token)
+    }
 }
 
 /// 裸 ID：BV1xx411c7mD / av170001 / ep1113720 / ss48831 / md24097891。
@@ -267,6 +290,35 @@ fn unsupported(input: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_text_with_title_extracts_url() {
+        // 真实分享文案（客户端 copy_web）：标题文案 + 空格 + 带 share_source/vd_source 的 URL。
+        let share = "【5年重播3000次！【名场面制造机】《亮剑》系列回来了！】 https://www.bilibili.com/video/BV16mapzhERt/?share_source=copy_web&vd_source=84b0aba52e250abb908ab1f475b84721";
+        assert_eq!(
+            classify(share).unwrap(),
+            LinkTarget::Video {
+                bvid: Some("BV16mapzhERt".to_owned()),
+                aid: None,
+                page: None
+            }
+        );
+        // 无空格粘连 + 链接后紧跟中文文案：只收 ASCII token，不把文案粘进 path。
+        assert_eq!(
+            classify("好康的https://www.bilibili.com/video/BV1xx411c7mD【转发】").unwrap(),
+            LinkTarget::Video {
+                bvid: Some("BV1xx411c7mD".to_owned()),
+                aid: None,
+                page: None
+            }
+        );
+        // 无 scheme 的分享短链 token。
+        assert!(matches!(classify("分享 b23.tv/abc123 给你"), Ok(LinkTarget::Short { .. })));
+        // 非B站链接仍拒绝（抽到第一个 URL 但域名不在白名单）。
+        assert!(classify("看看 https://example.com/video/BV1xx411c7mD").is_err());
+        // 纯文案无链接仍拒绝。
+        assert!(classify("【标题】没有链接").is_err());
+    }
 
     #[test]
     fn bare_bvid_and_av() {

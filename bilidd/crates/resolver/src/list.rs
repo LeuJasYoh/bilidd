@@ -183,7 +183,14 @@ pub fn classify_list(input: &str) -> Result<ListTarget> {
     if let Some(target) = classify_bare_list_id(trimmed) {
         return Ok(target);
     }
-    let url = normalize_url(trimmed).ok_or_else(|| unsupported(input))?;
+    let url = match normalize_url(trimmed) {
+        Some(url) => url,
+        // 分享文案（标题+链接）整段 parse 失败时，抽内嵌链接再试（与 link::classify 同纪律）。
+        None => normalize_url(
+            &crate::link::extract_embedded_url(trimmed).ok_or_else(|| unsupported(input))?,
+        )
+        .ok_or_else(|| unsupported(input))?,
+    };
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     if host == "b23.tv" || host == "www.b23.tv" {
         return Err(Error::fatal(
@@ -1629,6 +1636,18 @@ mod tests {
                 "url {url}"
             );
         }
+    }
+
+    #[test]
+    fn share_text_list_url_extracts() {
+        let share = "【收藏夹分享】 https://www.bilibili.com/list/ml123456?share_source=copy_web";
+        assert_eq!(
+            classify_list(share).unwrap(),
+            ListTarget::MediaList { oid: 123456 }
+        );
+        // 空间分享文案同样容错。
+        let space = "UP主空间 https://space.bilibili.com/670463432/video";
+        assert!(matches!(classify_list(space).unwrap(), ListTarget::Space { .. }));
     }
 
     #[test]

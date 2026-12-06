@@ -428,6 +428,14 @@ impl<A: BiliApi> Driver<A> {
         self.store.list_tasks(completed, limit)
     }
 
+    /// 删除一条任务记录（CLI tasks clean 用；completed 选择删哪张表）。
+    ///
+    /// 语义与 store 一致：先丢弃该任务的待定快照再删，避免对已删行做 UPDATE；
+    /// CLI 只经本门面删除，不直接依赖 store 的写能力。
+    pub fn delete_task(&self, task_id: &str, completed: bool) -> Result<()> {
+        self.store.delete_task(task_id, completed)
+    }
+
     /// 取走异步写错误槽（界面层展示/记日志）。
     pub fn take_store_errors(&self) -> Vec<Error> {
         self.store.take_errors()

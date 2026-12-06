@@ -8,8 +8,13 @@
 //!
 //! - bilidd login                        扫码登录（终端二维码，轮询到确认）
 //! - bilidd cookie <raw>                 粘贴 Cookie 登录
-//! - bilidd get <url>... --input <file>  解析并下载（多链接串行、失败隔离）
+//! - bilidd get <url>... --input <file>  解析并下载（多链接串行、失败隔离；
+//!   列表链接自动批量：预览 -> 确认 -> 限并发下载；--yes/--concurrency/
+//!   --name-template/--owner-subdir/--no-list-subdir/--redownload）
+//! - bilidd list-resolve <url>           只预览列表清单（不下载；--json 输出 MediaList）
 //! - bilidd list                         任务列表（--completed / --limit N / --json）
+//! - bilidd tasks list|clean|retry       任务管理（单进程语义：retry=前台重下、
+//!   clean=删记录；跨进程 pause/resume/cancel 后置）
 //! - bilidd config show|set|path         默认配置（<data-dir>/config.json）
 //!
 //! ## 全局选项（可写在子命令前后）
@@ -20,17 +25,18 @@
 //! - `--vault <file|keyring>`  凭证后端
 //! - `--ffmpeg <path>`         自定义 ffmpeg（启动即校验存在）
 //! - `--on-conflict <rename|overwrite>`  交付重名策略
-//! - `--json`                 机器可读输出（仅 get/list）
+//! - `--json`                 机器可读输出（仅 get/list/list-resolve/tasks）
 //! - `--quiet`                抑制进度条/spinner（保留最终结果行）
 //!
 //! 优先级：命令行显式 > 配置文件 > 内置默认（详见 crate::config）。
 //!
 //! ## 退出码约定
 //!
-//! - **0**：成功。含 Ctrl+C 优雅暂停（进度已保存，重跑同命令可续传；暂停不是失败）；
-//! - **1**：运行错误（网络/解析/下载失败；多链接时任一失败即 1）；
+//! - **0**：成功。含 Ctrl+C 优雅暂停（进度已保存，重跑同命令可续传；暂停不是失败）、
+//!   批量全部完成/跳过/不支持、用户拒绝确认；
+//! - **1**：运行错误（网络/解析/下载失败；多链接/批量任一失败即 1）；
 //! - **2**：参数错误（clap 用法错误、配置值非法、`--ffmpeg` 路径不存在、
-//!   `--input` 文件不可读、命令不支持 `--json` 等）。
+//!   `--input` 文件不可读、`--name-template` 非法、命令不支持 `--json` 等）。
 //!
 //! Ctrl+C 语义：下载期间第一次 Ctrl+C -> driver.control().pause() -> engine 快速上抛
 //! Paused（进度已由 sink 落库）-> 打印任务 id 与续传提示 -> 退出码 0；优雅收尾期间
@@ -77,10 +83,11 @@ async fn run(cli: Cli, json: bool) -> Result<(), CliError> {
         command,
     } = cli;
 
-    // --json 只有 get/list 有机器可读契约；其它命令明确拒绝（退出码 2），不静默忽略。
+    // --json 只有 get/list/list-resolve/tasks 有机器可读契约；其它命令明确拒绝
+    // （退出码 2），不静默忽略。
     if json && !command.supports_json() {
         return Err(CliError::Usage(format!(
-            "{} 子命令不支持 --json（仅 get/list 支持）",
+            "{} 子命令不支持 --json（仅 get/list/list-resolve/tasks 支持）",
             command.name()
         )));
     }
@@ -112,6 +119,7 @@ async fn run(cli: Cli, json: bool) -> Result<(), CliError> {
             qn,
             codec,
             audio,
+            batch,
         } => {
             commands::get(
                 &settings,
@@ -122,11 +130,14 @@ async fn run(cli: Cli, json: bool) -> Result<(), CliError> {
                     qn,
                     codec,
                     audio,
+                    batch,
                 },
             )
             .await
         }
         Command::List { completed, limit } => commands::list(&settings, completed, limit).await,
+        Command::ListResolve { url } => commands::list_resolve(&settings, &url).await,
+        Command::Tasks { action } => commands::tasks(&settings, &action).await,
         Command::Config { action } => commands::config(&settings, &action).await,
     }
 }

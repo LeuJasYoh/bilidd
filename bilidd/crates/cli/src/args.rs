@@ -10,14 +10,14 @@
 //! - `--vault`：凭证后端（file=本地加密文件 / keyring=系统密钥库）；
 //! - `--ffmpeg`：自定义 ffmpeg 可执行文件（启动即校验存在）；
 //! - `--on-conflict`：交付重名策略（rename=保留两者 / overwrite=覆盖）；
-//! - `--json`：机器可读输出（仅 get/list 支持）；
+//! - `--json`：机器可读输出（get/list/list-resolve/tasks 支持）；
 //! - `--quiet`：抑制进度条/spinner（保留最终结果行）。
 //!
 //! 优先级：命令行显式值 > 配置文件（<data-dir>/config.json，见 crate::config）> 内置默认。
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use contract::StreamPreference;
 use driver::{ConflictResolution, ProxyMode, VaultBackend};
 
@@ -60,7 +60,7 @@ pub struct Cli {
     #[arg(long = "on-conflict", global = true, value_enum, value_name = "MODE")]
     pub on_conflict: Option<OnConflictChoice>,
 
-    /// 机器可读 JSON 输出到 stdout（list 输出任务数组；get 输出结果/错误对象）
+    /// 机器可读 JSON 输出到 stdout（get/list/list-resolve/tasks；形状见 README 的 --json 契约）
     #[arg(long, global = true)]
     pub json: bool,
 
@@ -89,7 +89,7 @@ pub enum Command {
         /// 凭证包 JSON 路径（如探测工具产出的 creds.json）
         path: PathBuf,
     },
-    /// 解析并下载视频/番剧（多个链接串行；解析 -> 选流 -> CDN 探测 -> 分块下载 -> 合并落盘）
+    /// 解析并下载视频/番剧（多个链接串行；列表链接自动走批量：预览 -> 确认 -> 限并发下载）
     Get {
         /// 链接或裸 ID（BV1xx.../av170001/ep1113720/ss48831/md24097891/b23.tv 短链）；可一次给多个
         #[arg(value_name = "URL", num_args = 1.., required_unless_present = "input")]
@@ -109,6 +109,9 @@ pub enum Command {
         /// 音频偏好（缺省 auto：优先 Hi-Res 无损，其次杜比全景声）
         #[arg(long, value_enum, value_name = "AUDIO")]
         audio: Option<AudioChoice>,
+        /// 批量下载开关（列表链接生效；单内容链接只做 --name-template 校验）
+        #[command(flatten)]
+        batch: BatchArgs,
     },
     /// 任务列表（进行中 + 已完成）
     List {
@@ -118,6 +121,20 @@ pub enum Command {
         /// 最多显示条数（默认 50）
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
+    },
+    /// 只预览列表链接的清单（不下载）：收藏夹/合集/系列/UP空间/稍后再看/播放列表
+    ListResolve {
+        /// 列表链接或裸列表 ID（fav123 / ml456）；不是列表目标时提示改用 get
+        #[arg(value_name = "URL")]
+        url: String,
+    },
+    /// 任务管理（单进程语义）：list / clean / retry
+    ///
+    /// 暂停/恢复：批量下载中 Ctrl+C 暂停、重跑同命令续传；跨进程 pause/resume/cancel
+    /// 明确后置（需要 SQLite 控制表 + 轮询，避免与下载写竞争）。
+    Tasks {
+        #[command(subcommand)]
+        action: TasksAction,
     },
     /// 默认配置：show（生效值+来源）/ set <key>=<value>（校验后原子写）/ path（文件路径）
     Config {
@@ -140,6 +157,47 @@ pub enum ConfigAction {
     Path,
 }
 
+/// `tasks` 子命令的动作（单进程语义；跨进程 pause/resume/cancel 后置）。
+#[derive(Debug, Subcommand)]
+pub enum TasksAction {
+    /// 任务列表（进行中 + 已完成；--json 输出任务数组，同 list 的契约）
+    List {
+        /// 只列已完成任务
+        #[arg(long)]
+        completed: bool,
+        /// 最多显示条数（默认 50）
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
+    },
+    /// 清理任务记录（先列后删；--all 必须配 --yes；--json 不做交互确认）
+    Clean {
+        /// 清空已完成任务表
+        #[arg(long)]
+        completed: bool,
+        /// 删除失败任务记录（进行中表）
+        #[arg(long)]
+        failed: bool,
+        /// 删除暂停任务记录（进行中表）
+        #[arg(long)]
+        paused: bool,
+        /// 清空两个任务表（危险：含未完成记录，需配合 --yes）
+        #[arg(long)]
+        all: bool,
+        /// 免确认（脚本化/危险操作）
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// 前台重下一个存储任务（已完成=重下，暂停/失败=按快照续传）
+    Retry {
+        /// 任务 id（bilidd tasks list 的「任务」列）
+        #[arg(value_name = "TASK_ID")]
+        task_id: String,
+        /// 输出目录（默认 数据目录/downloads；配置文件 output_dir 次之）
+        #[arg(short = 'o', long, value_name = "DIR")]
+        output: Option<PathBuf>,
+    },
+}
+
 impl Command {
     /// 子命令名（错误消息/JSON 诊断用）。
     pub fn name(&self) -> &'static str {
@@ -150,14 +208,48 @@ impl Command {
             Command::Import { .. } => "import",
             Command::Get { .. } => "get",
             Command::List { .. } => "list",
+            Command::ListResolve { .. } => "list-resolve",
+            Command::Tasks { .. } => "tasks",
             Command::Config { .. } => "config",
         }
     }
 
-    /// 是否支持 `--json`（当前只有 get/list 有机器可读契约）。
+    /// 是否支持 `--json`（get/list/list-resolve/tasks 有机器可读契约）。
     pub fn supports_json(&self) -> bool {
-        matches!(self, Command::Get { .. } | Command::List { .. })
+        matches!(
+            self,
+            Command::Get { .. }
+                | Command::List { .. }
+                | Command::ListResolve { .. }
+                | Command::Tasks { .. }
+        )
     }
+}
+
+/// 批量下载开关（`get` 上；只对列表链接生效）。
+///
+/// 单内容链接（BV/av/ep/b23 短链）仍走既有串行路径，只做 `--name-template`
+/// 的启动前校验（模板写错应尽早以退出码 2 报错）。
+#[derive(Debug, Clone, Default, Args)]
+pub struct BatchArgs {
+    /// 免确认（--json/非 TTY 本来就不提示）
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+    /// 批量并发（默认 2；超过 3 会被 driver 夹到 3 并在报告里给警告）
+    #[arg(long, value_name = "N")]
+    pub concurrency: Option<usize>,
+    /// 交付文件名模板（默认 {title}；占位符 {title}/{owner}/{qn}/{date}/{bvid}/{task_id}）
+    #[arg(long, value_name = "TEMPLATE")]
+    pub name_template: Option<String>,
+    /// 在输出目录下按 UP 主再分一层
+    #[arg(long)]
+    pub owner_subdir: bool,
+    /// 关闭「列表标题」子目录分层（默认开启）
+    #[arg(long = "no-list-subdir")]
+    pub no_list_subdir: bool,
+    /// 重下已完成任务（默认跳过已完成）
+    #[arg(long)]
+    pub redownload: bool,
 }
 
 /// 代理选择（CLI 侧解析结果，映射到 driver::ProxyMode）。
@@ -510,6 +602,7 @@ mod tests {
                 qn,
                 codec,
                 audio,
+                ..
             } => {
                 assert_eq!(urls, vec!["BV1xx411c7mD"]);
                 assert_eq!(input, None);
@@ -540,6 +633,7 @@ mod tests {
                 qn,
                 codec,
                 audio,
+                ..
             } => {
                 assert_eq!(urls, vec!["av170001"]);
                 assert_eq!(input, None);
@@ -684,16 +778,22 @@ mod tests {
     }
 
     #[test]
-    fn only_get_and_list_support_json() {
-        let cmd = parse(&["bilidd", "get", "BV1xx"]).command;
-        assert!(cmd.supports_json());
-        assert_eq!(cmd.name(), "get");
-        let cmd = parse(&["bilidd", "list"]).command;
-        assert!(cmd.supports_json());
-        assert_eq!(cmd.name(), "list");
+    fn batch_and_task_commands_support_json() {
+        for (args, name) in [
+            (vec!["bilidd", "get", "BV1xx"], "get"),
+            (vec!["bilidd", "list"], "list"),
+            (vec!["bilidd", "list-resolve", "fav1"], "list-resolve"),
+            (vec!["bilidd", "tasks", "list"], "tasks"),
+        ] {
+            let cmd = parse(&args).command;
+            assert!(cmd.supports_json(), "{name} 应支持 --json");
+            assert_eq!(cmd.name(), name);
+        }
         for args in [
             vec!["bilidd", "login"],
             vec!["bilidd", "refresh"],
+            vec!["bilidd", "cookie", "x"],
+            vec!["bilidd", "import", "x.json"],
             vec!["bilidd", "config", "show"],
         ] {
             let cmd = parse(&args).command;
@@ -891,5 +991,124 @@ mod tests {
             DriverConfig::with_data_dir("D:/data").output_dir,
             PathBuf::from("D:/data/downloads")
         );
+    }
+
+    #[test]
+    fn get_batch_flags_parse() {
+        let cli = parse(&[
+            "bilidd",
+            "get",
+            "https://space.bilibili.com/123/favlist?fid=456",
+            "--yes",
+            "--concurrency",
+            "3",
+            "--name-template",
+            "{title}-{qn}",
+            "--owner-subdir",
+            "--no-list-subdir",
+            "--redownload",
+        ]);
+        match cli.command {
+            Command::Get { batch, .. } => {
+                assert!(batch.yes);
+                assert_eq!(batch.concurrency, Some(3));
+                assert_eq!(batch.name_template.as_deref(), Some("{title}-{qn}"));
+                assert!(batch.owner_subdir);
+                assert!(batch.no_list_subdir);
+                assert!(batch.redownload);
+            }
+            other => panic!("期望 Get，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_batch_flags_default_off() {
+        match parse(&["bilidd", "get", "BV1xx411c7mD"]).command {
+            Command::Get { batch, .. } => {
+                assert!(!batch.yes);
+                assert_eq!(batch.concurrency, None);
+                assert_eq!(batch.name_template, None);
+                assert!(!batch.owner_subdir && !batch.no_list_subdir && !batch.redownload);
+            }
+            other => panic!("期望 Get，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn list_resolve_parses_url() {
+        let cli = parse(&["bilidd", "list-resolve", "fav123", "--json"]);
+        assert!(cli.json);
+        match cli.command {
+            Command::ListResolve { url } => assert_eq!(url, "fav123"),
+            other => panic!("期望 ListResolve，实际: {other:?}"),
+        }
+        // 缺 URL 是用法错误。
+        assert!(Cli::try_parse_from(["bilidd", "list-resolve"]).is_err());
+    }
+
+    #[test]
+    fn tasks_list_parses() {
+        match parse(&["bilidd", "tasks", "list", "--completed", "--limit", "5"]).command {
+            Command::Tasks {
+                action: TasksAction::List { completed, limit },
+            } => {
+                assert!(completed);
+                assert_eq!(limit, Some(5));
+            }
+            other => panic!("期望 tasks list，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tasks_clean_parses_flags() {
+        match parse(&["bilidd", "tasks", "clean", "--failed", "--paused", "--yes"]).command {
+            Command::Tasks {
+                action:
+                    TasksAction::Clean {
+                        completed,
+                        failed,
+                        paused,
+                        all,
+                        yes,
+                    },
+            } => {
+                assert!(!completed && failed && paused && !all && yes);
+            }
+            other => panic!("期望 tasks clean，实际: {other:?}"),
+        }
+        match parse(&["bilidd", "tasks", "clean", "--all", "--yes"]).command {
+            Command::Tasks {
+                action: TasksAction::Clean { all, .. },
+            } => assert!(all),
+            other => panic!("期望 tasks clean --all，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tasks_retry_parses_task_id_and_output() {
+        match parse(&["bilidd", "tasks", "retry", "abc123", "-o", "D:/dl"]).command {
+            Command::Tasks {
+                action: TasksAction::Retry { task_id, output },
+            } => {
+                assert_eq!(task_id, "abc123");
+                assert_eq!(output, Some(PathBuf::from("D:/dl")));
+            }
+            other => panic!("期望 tasks retry，实际: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["bilidd", "tasks", "retry"]).is_err());
+    }
+
+    #[test]
+    fn tasks_accepts_global_json_after_subcommand() {
+        let cli = parse(&["bilidd", "tasks", "list", "--json"]);
+        assert!(cli.json);
+        assert!(cli.command.supports_json());
+        assert_eq!(cli.command.name(), "tasks");
+    }
+
+    #[test]
+    fn negative_concurrency_is_rejected_by_clap() {
+        let err = parse_err(&["bilidd", "get", "BV1xx", "--concurrency", "-1"]);
+        assert!(!err.is_empty(), "负并发应被 clap 拒绝");
     }
 }

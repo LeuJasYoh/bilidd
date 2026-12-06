@@ -1,0 +1,20 @@
+[package]
+name = "resolver"
+description = "链接分类 + view/season解析 + playurl(投稿wbi/番剧pgc) + 会员感知选流"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+contract = { path = "../contract" }
+protocol = { path = "../protocol" }
+net = { path = "../net" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 短链展开需要"不跟随重定向"的专用客户端（net::HttpClient 默认跟随 10 跳，
+# HEAD 取 Location 的纪律无法满足）；与 net 同 rustls 后端，不引 OpenSSL。
+# 若 net 未来公开 head_location/no-redirect 接缝，可移除此依赖（已向 lead 提需求）。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[dev-dependencies]
+# 仅测试用：#[tokio::test] 驱动离线编排测试（脚本化响应，零真实网络）。
+tokio = { version = "1", features = ["macros", "rt"] }

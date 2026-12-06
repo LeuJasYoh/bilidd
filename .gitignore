@@ -1,0 +1,24 @@
+# ===== 第三方参考仓库（各自独立 git，未跟踪） =====
+/Argus/
+/BiliDesk/
+/bilidowndown/
+/fucknamename-bilidown/
+/stanzhai-bilidown/
+/yt-dlp/
+/skills/
+
+# ===== 运行/验收产物（可重新生成，不入库） =====
+/.m0-cache/
+/bilidd/target/
+/bilidd/e2e-data/
+/bilidd/.m0-cache/
+/bilidd/dl*/
+/bilidd/*.log
+/e2e-tools/*.log
+
+# ===== 通用 =====
+**/__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+desktop.ini

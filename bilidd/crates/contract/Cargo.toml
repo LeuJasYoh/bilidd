@@ -1,0 +1,9 @@
+[package]
+name = "contract"
+description = "bilidd 内核契约：错误三分类、任务身份/文件规格/进度快照类型、跨层 trait"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

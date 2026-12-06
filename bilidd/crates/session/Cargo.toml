@@ -1,0 +1,40 @@
+[package]
+name = "session"
+description = "扫码/Cookie登录 + 凭证加密存储 + 刷新四步（M2 接口位）+ 设备指纹 dm_img"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+contract = { path = "../contract" }
+# 响应信封（protocol::Response，data.code 缺省 -1 策略）与 M2 WBI/指纹链路复用。
+protocol = { path = "../protocol" }
+net = { path = "../net" }
+# 凭证/密钥文件原子写（临时文件 + rename，复用 Wave1 已验收实现）。
+store = { path = "../store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 系统密钥库不可用时的本地加密文件降级后端（ChaCha20-Poly1305 AEAD，纯 Rust）。
+chacha20poly1305 = "0.11"
+# OS 熵：dm_img 每次随机有熵（D4 修订）+ 文件保险库密钥/nonce 生成。
+rand = "0.8"
+# dm_img printable base64 去尾（yt-dlp bilibili.py:201-204，Unlicense）+ 密钥文件编码。
+base64 = "0.22"
+# 系统密钥库（D5）：v1 默认特性 = Windows 凭据管理器/DPAPI + macOS Keychain
+# + Linux secret-service；Entry::store_status 用于自动选择后端。
+keyring = "4"
+# 会话层 HTTP：需要读响应 Set-Cookie 原文（凭证收割），见 transport 模块。
+# 版本/features 与 net 保持一致，workspace 内只解析出一份 reqwest。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "json"] }
+# M2 cookie 刷新：correspondPath = lowercase_hex(RSA-OAEP-SHA256(公钥, "refresh_{ts_ms}"))。
+# B站公钥为 1024 位 → 128 字节密文 → 256 个 hex 字符（M0 B3 实测）。
+# rsa 与本 crate 的 keyring 依赖树共用同一份（Cargo.lock 已锁定），不引入新传递依赖。
+rsa = { version = "0.9", default-features = false, features = ["std"] }
+# OAEP 的 MGF1 哈希（SHA-256）。
+sha2 = "0.10"
+# 刷新单飞锁：tokio::sync::Mutex 不绑运行时（reqwest 本就依赖 tokio）。
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+tempfile = "3"
+# 仅测试用：#[tokio::test] 离线编排测试（生产编排的 sleep 由调用方注入，不绑运行时）。
+tokio = { version = "1", features = ["macros", "rt"] }

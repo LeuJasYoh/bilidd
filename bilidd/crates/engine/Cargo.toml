@@ -1,0 +1,21 @@
+[package]
+name = "engine"
+description = "分块下载(4MiB/Range/五不变量) + offset表 + 令牌桶 + generation token + 两级退避"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+contract = { path = "../contract" }
+net = { path = "../net" }
+store = { path = "../store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# rt: 任务 spawn；sync: 运行锁/Notify；time: 退避睡眠与测速时钟；macros: #[tokio::test]。
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+# 真实传输边缘（HttpTransport）需要 reqwest 类型；特性与 net 统一（rustls，无压缩）。
+reqwest = { version = "0.12", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+# test-util：start_paused 让退避睡眠在离线测试中自动快进（仅测试构建统一特性）。
+tokio = { version = "1", features = ["test-util"] }

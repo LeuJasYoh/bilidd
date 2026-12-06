@@ -1,0 +1,23 @@
+[package]
+name = "driver"
+description = "bilidd 内核门面：编排 login/resolve/download/merge/store 全管线（库，不碰终端）"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+contract = { path = "../contract" }
+protocol = { path = "../protocol" }
+net = { path = "../net" }
+store = { path = "../store" }
+mux = { path = "../mux" }
+session = { path = "../session" }
+resolver = { path = "../resolver" }
+engine = { path = "../engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# spawn_blocking：ffmpeg 合并是阻塞进程驱动，不占异步 worker；rt-multi-thread 覆盖。
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "rt", "time"] }
+
+[dev-dependencies]
+# 离线编排测试用临时目录（任务库/凭证/输出）。
+tempfile = "3"

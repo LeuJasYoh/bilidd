@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "success",
+  "ttl": 1,
+  "result": {
+    "season_id": 48831,
+    "media_id": 28231846,
+    "title": "英雄联盟：双城之战 第二季",
+    "cover": "https://i0.hdslb.com/bfs/bangumi/cover_season.jpg",
+    "square_cover": "https://i0.hdslb.com/bfs/bangumi/square_season.jpg",
+    "up_info": { "mid": 928123, "uname": "哔哩哔哩番剧" },
+    "episodes": [
+      { "id": 1113720, "aid": 113400000001, "bvid": "BV1KPDmY5ExB", "cid": 27108771611, "title": "1", "long_title": "欢迎来到新世界", "badge": "会员", "duration": 2400000, "cover": "https://i0.hdslb.com/bfs/bangumi/ep1.jpg" },
+      { "id": 1113721, "aid": 113400000002, "bvid": "BV1KPDmY5ExC", "cid": 27108771612, "title": "2", "long_title": "", "badge": "会员", "duration": 2380000 }
+    ],
+    "section": [
+      { "id": 90001, "title": "预告", "episodes": [ { "id": 1113000, "aid": 113400000000, "bvid": "BV1KPDmY5Ex0", "cid": 27108771600, "title": "正式预告", "badge": "预告", "duration": 120000 } ] }
+    ]
+  }
+}

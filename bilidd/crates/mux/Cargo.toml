@@ -1,0 +1,9 @@
+[package]
+name = "mux"
+description = "ffmpeg argv + 进程驱动(双管道/看门狗) + 合并/remux/错误映射 + rename锁"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+contract = { path = "../contract" }
+serde_json = "1"

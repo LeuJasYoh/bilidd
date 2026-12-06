@@ -1,0 +1,47 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "from": "local",
+    "result": "suee",
+    "quality": 116,
+    "format": "flv720",
+    "timelength": 213000,
+    "accept_format": "hdflv2,flv,flv720",
+    "accept_description": ["高清 1080P60", "高清 1080P", "高清 720P", "清晰 480P", "流畅 360P"],
+    "accept_quality": [116, 80, 64, 32, 16],
+    "video_codecid": 7,
+    "support_formats": [
+      { "quality": 116, "format": "hdflv2", "new_description": "1080P 60帧", "display_desc": "1080P60", "superscript": "60", "codecs": ["av01.0.09M.08.0.110.01.01.01.0", "avc1.640033", "hvc1.1.6.L150.90"] },
+      { "quality": 80, "format": "hdflv2", "new_description": "1080P 高清", "display_desc": "1080P", "codecs": ["av01.0.08M.08.0.110.01.01.01.0", "avc1.640033", "hvc1.1.6.L150.90"] },
+      { "quality": 64, "format": "flv720", "new_description": "720P 准高清", "display_desc": "720P", "codecs": ["av01.0.08M.08.0.110.01.01.01.0", "avc1.640033", "hvc1.1.6.L120.90"] },
+      { "quality": 32, "format": "flv480", "new_description": "480P 标清", "display_desc": "480P", "codecs": ["avc1.640033", "hvc1.1.6.L120.90"] },
+      { "quality": 16, "format": "flv360", "new_description": "360P 流畅", "display_desc": "360P", "codecs": ["avc1.640033", "hvc1.1.6.L120.90"] }
+    ],
+    "dash": {
+      "duration": 213,
+      "minBufferTime": 1.5,
+      "video": [
+        { "id": 116, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v116_avc.m4s?deadline=1796480981", "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/v116_avc.m4s?deadline=1796480981"], "bandwidth": 2622794, "codecid": 7, "codecs": "avc1.640033", "width": 1080, "height": 1920, "frameRate": "60.000" },
+        { "id": 116, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v116_hevc.m4s?deadline=1796480981", "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/v116_hevc.m4s?deadline=1796480981"], "bandwidth": 1236088, "codecid": 12, "codecs": "hvc1.1.6.L150.90", "width": 1080, "height": 1920, "frameRate": "60.000" },
+        { "id": 116, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v116_av1.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 952502, "codecid": 13, "codecs": "av01.0.09M.08.0.110.01.01.01.0", "width": 1080, "height": 1920, "frameRate": "60.000" },
+        { "id": 80, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v80_avc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 1638045, "codecid": 7, "codecs": "avc1.640033", "width": 1080, "height": 1920, "frameRate": "30.000" },
+        { "id": 80, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v80_hevc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 634269, "codecid": 12, "codecs": "hvc1.1.6.L150.90", "width": 1080, "height": 1920, "frameRate": "30.000" },
+        { "id": 64, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v64_avc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 716696, "codecid": 7, "codecs": "avc1.640033", "width": 720, "height": 1280, "frameRate": "30.000" },
+        { "id": 64, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v64_hevc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 311073, "codecid": 12, "codecs": "hvc1.1.6.L120.90", "width": 720, "height": 1280, "frameRate": "30.000" },
+        { "id": 32, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v32_avc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 315886, "codecid": 7, "codecs": "avc1.640033", "width": 480, "height": 852, "frameRate": "30.000" },
+        { "id": 32, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v32_hevc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 165752, "codecid": 12, "codecs": "hvc1.1.6.L120.90", "width": 480, "height": 852, "frameRate": "30.000" },
+        { "id": 16, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v16_avc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 196583, "codecid": 7, "codecs": "avc1.640033", "width": 360, "height": 640, "frameRate": "30.000" },
+        { "id": 16, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/v16_hevc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 112453, "codecid": 12, "codecs": "hvc1.1.6.L120.90", "width": 360, "height": 640, "frameRate": "30.000" }
+      ],
+      "audio": [
+        { "id": 30280, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/a30280.m4s?deadline=1796480981", "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/a30280.m4s?deadline=1796480981"], "bandwidth": 210674, "codecs": "mp4a.40.2", "mimeType": "audio/mp4" },
+        { "id": 30232, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/a30232.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 106305, "codecs": "mp4a.40.2", "mimeType": "audio/mp4" },
+        { "id": 30216, "baseUrl": "https://upos-sz-mirrorhw.bilivideo.com/a30216.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 67239, "codecs": "mp4a.40.2", "mimeType": "audio/mp4" }
+      ],
+      "dolby": { "type": 0, "audio": null },
+      "flac": null
+    }
+  }
+}

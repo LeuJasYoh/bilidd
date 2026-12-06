@@ -1,0 +1,16 @@
+[package]
+name = "probe"
+description = "bilidd M0 受控烟测工具：匿名/签名对照、CDN 探测。低频顺序执行，非生产下载器。"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+protocol = { path = "../protocol" }
+ureq = { version = "2", features = ["json", "charset"] }
+serde_json = "1"
+url = "2"
+qrcode = { version = "0.14", features = ["image"] }
+image = "0.25"
+rsa = "0.9"
+sha2 = "0.10"
+rand = "0.8"

@@ -1,0 +1,9 @@
+# 文本归一化；二进制按原样
+* text=auto
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.exe binary
+*.db binary

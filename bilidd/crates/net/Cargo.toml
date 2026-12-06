@@ -1,0 +1,22 @@
+[package]
+name = "net"
+description = "共享 HTTP 客户端 + cookie jar + 签名钩子 + 重试分类 + CDN 探测/健康/PCDN黑名单 + 限速/熔断"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+contract = { path = "../contract" }
+protocol = { path = "../protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# rustls TLS（ring 后端，无 OpenSSL 系统依赖）；cookies 共享 jar；json 解析 API 响应。
+# 关闭默认 features（不引 native-tls/charset/http2），保持最小依赖面。
+# gzip/brotli/deflate：B站对浏览器 UA 的 HTML/JSON 响应会压缩，不开启会把
+# 压缩字节当文本读（端到端刷新实测踩到对应页面被 gzip 的问题）。
+# socks：CLI --proxy 支持 socks5://（国内代理软件常见形态）；无此特性时
+# Proxy::all("socks5://…") 会在构建客户端时报 unknown proxy scheme。
+# system-proxy：--proxy system 跟随 Windows 系统代理（注册表）而不只是环境变量；
+# 默认 features 关闭时，hyper-util 的系统代理匹配器会退化为仅读环境变量。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "json", "gzip", "brotli", "deflate", "socks", "system-proxy"] }
+# rt: JoinSet 探测滑动窗口；sync: WBI 单飞锁；time: 超时；macros: #[tokio::test] 离线测试。
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }

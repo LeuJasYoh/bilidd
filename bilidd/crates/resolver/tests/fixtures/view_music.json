@@ -1,0 +1,18 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "bvid": "BV1gM4y1i7zj",
+    "aid": 99887766,
+    "videos": 1,
+    "title": "在百万豪装录音棚大声听 胡夏《那些年》【Hi-res】",
+    "pic": "https://i0.hdslb.com/bfs/archive/cover_music.jpg",
+    "duration": 264,
+    "owner": { "mid": 556677, "name": "音乐UP" },
+    "cid": 1142260578,
+    "pages": [
+      { "cid": 1142260578, "page": 1, "part": "完整版", "duration": 264 }
+    ]
+  }
+}

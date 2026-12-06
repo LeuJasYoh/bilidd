@@ -1,0 +1,39 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "quality": 120,
+    "timelength": 264000,
+    "accept_quality": [120, 112, 80, 64, 32, 16],
+    "accept_description": ["超清 4K", "高清 1080P+", "高清 1080P", "高清 720P", "清晰 480P", "流畅 360P"],
+    "support_formats": [],
+    "dash": {
+      "duration": 264,
+      "video": [
+        { "id": 120, "baseUrl": "https://upos.example.com/v120_avc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 12117574, "codecid": 7, "codecs": "avc1.640033", "width": 4096, "height": 2160, "frameRate": "25" },
+        { "id": 120, "baseUrl": "https://upos.example.com/v120_hevc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 3846950, "codecid": 12, "codecs": "hev1.1.6.L153.90", "width": 4096, "height": 2160, "frameRate": "25" },
+        { "id": 120, "baseUrl": "https://upos.example.com/v120_av1.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 1120171, "codecid": 13, "codecs": "av01.0.12M.08.0.110.01.01.01.0", "width": 4096, "height": 2160, "frameRate": "25" },
+        { "id": 112, "baseUrl": "https://upos.example.com/v112_hevc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 876540, "codecid": 12, "codecs": "hev1.1.6.L150.90", "width": 1920, "height": 1012, "frameRate": "25" },
+        { "id": 80, "baseUrl": "https://upos.example.com/v80_avc.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 245102, "codecid": 7, "codecs": "avc1.640032", "width": 1920, "height": 1012, "frameRate": "25" }
+      ],
+      "audio": [
+        { "id": 30280, "baseUrl": "https://upos.example.com/a30280.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 210463, "codecs": "mp4a.40.2" },
+        { "id": 30232, "baseUrl": "https://upos.example.com/a30232.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 105161, "codecs": "mp4a.40.2" },
+        { "id": 30216, "baseUrl": "https://upos.example.com/a30216.m4s?deadline=1796480981", "backupUrl": [], "bandwidth": 48872, "codecs": "mp4a.40.5" }
+      ],
+      "dolby": { "type": 0, "audio": [] },
+      "flac": {
+        "display": true,
+        "audio": {
+          "id": 30251,
+          "baseUrl": "https://upos.example.com/a30251_flac.m4s?deadline=1796480981",
+          "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/a30251_flac.m4s?deadline=1796480981"],
+          "bandwidth": 1680705,
+          "codecs": "fLaC",
+          "mimeType": "audio/mp4"
+        }
+      }
+    }
+  }
+}

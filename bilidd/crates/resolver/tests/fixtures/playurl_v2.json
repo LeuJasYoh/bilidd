@@ -1,0 +1,24 @@
+{
+  "data": {
+    "code": 0,
+    "message": "success",
+    "result": {
+      "video_info": {
+        "timelength": 2400000,
+        "accept_quality": [80, 64, 32],
+        "dash": {
+          "video": [
+            { "id": 80, "baseUrl": "https://upos.example.com/v2_v80_hevc.m4s?deadline=1796480981", "bandwidth": 438980, "codecid": 12, "codecs": "hev1.1.6.L120.90" },
+            { "id": 80, "baseUrl": "https://upos.example.com/v2_v80_avc.m4s?deadline=1796480981", "bandwidth": 692645, "codecid": 7, "codecs": "avc1.640032" },
+            { "id": 64, "baseUrl": "https://upos.example.com/v2_v64_avc.m4s?deadline=1796480981", "bandwidth": 385498, "codecid": 7, "codecs": "avc1.640028" }
+          ],
+          "audio": [
+            { "id": 30280, "baseUrl": "https://upos.example.com/v2_a30280.m4s?deadline=1796480981", "bandwidth": 68881, "codecs": "mp4a.40.5" }
+          ]
+        },
+        "is_drm": false
+      },
+      "play_check": { "play_video_type": "whole" }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "cli"
+description = "bilidd 命令行薄壳：clap 命令 + indicatif 进度 + Core 门面编排"
+version.workspace = true
+edition.workspace = true
+
+# 产物二进制名即用户命令名：bilidd login / get / list / cookie。
+[[bin]]
+name = "bilidd"
+path = "src/main.rs"
+
+[dependencies]
+contract = { path = "../contract" }
+driver = { path = "../driver" }
+# 子命令/参数解析（derive）。
+clap = { version = "4", features = ["derive"] }
+# 终端进度条（下载字节/合并百分比）。
+indicatif = "0.18"
+# 终端二维码渲染：只借 unicode 模块，不引 image/svg 依赖。
+qrcode = { version = "0.14", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+# 导入凭证包 JSON（import 子命令）。
+serde_json = "1"

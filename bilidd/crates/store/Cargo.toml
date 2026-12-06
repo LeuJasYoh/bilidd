@@ -1,0 +1,16 @@
+[package]
+name = "store"
+description = "SQLite(WAL) 单写线程 + 任务/历史/查重 + config 原子写 + 崩溃恢复"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+contract = { path = "../contract" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# bundled：随 crate 编译 SQLite，不依赖系统库（离线可构建）
+rusqlite = { version = "0.32", features = ["bundled"] }
+md-5 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

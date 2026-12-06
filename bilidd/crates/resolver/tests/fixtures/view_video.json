@@ -1,0 +1,19 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "bvid": "BV1Mr1ezGEva",
+    "aid": 113456789012345,
+    "videos": 2,
+    "title": "《我乘着风飞过来》素不相识的网友一人一句",
+    "pic": "https://i0.hdslb.com/bfs/archive/cover_video.jpg",
+    "duration": 213,
+    "owner": { "mid": 12345678, "name": "端粒酶劫" },
+    "cid": 44077418578,
+    "pages": [
+      { "cid": 44077418578, "page": 1, "part": "P1 完整版", "duration": 213 },
+      { "cid": 44077418579, "page": 2, "part": "P2 分镜版", "duration": 120 }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+# bilidd 工作区 —— 内核纯库 + CLI 薄壳 + probe 烟测工具。
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/contract",
+    "crates/net",
+    "crates/store",
+    "crates/mux",
+    "crates/session",
+    "crates/resolver",
+    "crates/engine",
+    "crates/driver",
+    "crates/cli",
+    "crates/probe",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"

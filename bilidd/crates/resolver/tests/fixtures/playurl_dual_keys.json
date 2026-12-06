@@ -1,0 +1,92 @@
+{
+  "code": 0,
+  "message": "0",
+  "ttl": 1,
+  "data": {
+    "from": "local",
+    "result": "suee",
+    "quality": 80,
+    "format": "hdflv2",
+    "timelength": 60000,
+    "accept_format": "hdflv2,flv720",
+    "accept_description": ["高清 1080P", "高清 720P"],
+    "accept_quality": [80, 64],
+    "video_codecid": 7,
+    "support_formats": [
+      { "quality": 80, "format": "hdflv2", "new_description": "1080P 高清", "display_desc": "1080P", "codecs": ["avc1.640033", "hvc1.1.6.L150.90"] },
+      { "quality": 64, "format": "flv720", "new_description": "720P 准高清", "display_desc": "720P", "codecs": ["avc1.640033"] }
+    ],
+    "dash": {
+      "duration": 60,
+      "minBufferTime": 1.5,
+      "video": [
+        {
+          "id": 80,
+          "baseUrl": "https://camel-only.invalid/v80_avc.m4s?deadline=1796480981",
+          "base_url": "https://upos-sz-mirrorhw.bilivideo.com/v80_avc.m4s?deadline=1796480981",
+          "backupUrl": ["https://camel-only.invalid/v80_avc_backup.m4s"],
+          "backup_url": ["https://upos-sz-mirrorcos.bilivideo.com/v80_avc_backup.m4s?deadline=1796480981"],
+          "bandwidth": 1638045,
+          "codecid": 7,
+          "codecs": "avc1.640033",
+          "width": 1920,
+          "height": 1080,
+          "frameRate": "CAMEL_RATE",
+          "frame_rate": "60.000"
+        },
+        {
+          "id": 80,
+          "baseUrl": "https://camel-only.invalid/v80_hevc.m4s?deadline=1796480981",
+          "base_url": "https://upos-sz-mirrorhw.bilivideo.com/v80_hevc.m4s?deadline=1796480981",
+          "backupUrl": [],
+          "backup_url": [],
+          "bandwidth": 634269,
+          "codecid": 12,
+          "codecs": "hvc1.1.6.L150.90",
+          "width": 1920,
+          "height": 1080,
+          "frameRate": "CAMEL_RATE",
+          "frame_rate": "60.000"
+        },
+        {
+          "id": 64,
+          "baseUrl": "https://camel-only.invalid/v64_avc.m4s?deadline=1796480981",
+          "base_url": "https://upos-sz-mirrorhw.bilivideo.com/v64_avc.m4s?deadline=1796480981",
+          "backupUrl": [],
+          "backup_url": [],
+          "bandwidth": 716696,
+          "codecid": 7,
+          "codecs": "avc1.640033",
+          "width": 1280,
+          "height": 720,
+          "frameRate": "CAMEL_RATE",
+          "frame_rate": "30.000"
+        }
+      ],
+      "audio": [
+        {
+          "id": 30280,
+          "baseUrl": "https://camel-only.invalid/a30280.m4s?deadline=1796480981",
+          "base_url": "https://upos-sz-mirrorhw.bilivideo.com/a30280.m4s?deadline=1796480981",
+          "backupUrl": ["https://camel-only.invalid/a30280_backup.m4s"],
+          "backup_url": ["https://upos-sz-mirrorcos.bilivideo.com/a30280_backup.m4s?deadline=1796480981"],
+          "bandwidth": 210674,
+          "codecs": "mp4a.40.2",
+          "mimeType": "audio/mp4"
+        },
+        {
+          "id": 30232,
+          "baseUrl": "https://camel-only.invalid/a30232.m4s?deadline=1796480981",
+          "base_url": "https://upos-sz-mirrorhw.bilivideo.com/a30232.m4s?deadline=1796480981",
+          "backupUrl": [],
+          "backup_url": [],
+          "bandwidth": 106305,
+          "codecs": "mp4a.40.2",
+          "mimeType": "audio/mp4"
+        }
+      ],
+      "dolby": { "type": 0, "audio": null },
+      "flac": null
+    }
+  }
+}

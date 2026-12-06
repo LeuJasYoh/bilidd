@@ -44,6 +44,44 @@ fn write_prefs(state: &AppState, prefs: &Prefs) -> CmdResult<()> {
     std::fs::write(prefs_path(state), json).map_err(|error| CommandError::io("写入偏好失败", error))
 }
 
+/// 测试会话信息（前端据此决定是否暴露 window.__BILIDD_TEST__）。
+///
+/// 只有 test-bridge 构建里存在本命令；release 构建 invoke 会直接失败，前端捕获后不暴露 bridge。
+/// 即便 test 构建，没带 --test 时 enabled=false（前端不暴露）。
+#[tauri::command(rename_all = "snake_case")]
+pub fn test_info(state: State<'_, AppState>) -> CmdResult<Value> {
+    let modes = state.runtime.modes();
+    Ok(json!({
+        "enabled": modes.test,
+        "fixture": modes.fixture,
+        "test_bridge": true,
+        "data_root": state.data_root.display().to_string(),
+        "pump_paused": state.runtime.pump_paused(),
+    }))
+}
+
+/// 补发夹具批量事件（前端监听器就绪后调用；夹具泵暂停时界面也能显示批量条）。
+#[tauri::command(rename_all = "snake_case")]
+pub fn test_announce(state: State<'_, AppState>) -> CmdResult<Value> {
+    let mut batch_ids = Vec::new();
+    if state.is_fixture() {
+        batch_ids = state.runtime.batch_ids();
+        for batch_id in &batch_ids {
+            crate::fixture::announce_batch(&state.bridge(), batch_id);
+        }
+    }
+    Ok(json!({ "fixture": state.is_fixture(), "batches": batch_ids }))
+}
+
+/// 暂停/恢复夹具事件泵（截图/像素对照前暂停保证数据确定；步骤可恢复验证事件路径）。
+#[tauri::command(rename_all = "snake_case")]
+pub fn test_pump(state: State<'_, AppState>, paused: Option<bool>) -> CmdResult<Value> {
+    if let Some(paused) = paused {
+        state.runtime.set_pump_paused(paused);
+    }
+    Ok(json!({ "pump_paused": state.runtime.pump_paused() }))
+}
+
 /// 设置/读取当前页面锚点（未知值原样回显，前端负责视图合法性）。
 #[tauri::command(rename_all = "snake_case")]
 pub fn test_page(state: State<'_, AppState>, page: Option<String>) -> CmdResult<String> {

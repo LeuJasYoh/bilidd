@@ -18,6 +18,12 @@ pub const DATA_DIR_FLAG: &str = "--data-dir";
 pub const FIXTURE_FLAG: &str = "--fixture";
 /// 测试模式开关（配合 test-bridge feature 打开测试桥）。
 pub const TEST_FLAG: &str = "--test";
+/// 夹具数据目录（G5a）：tasks.json/batch.json 所在目录；命令行 > 环境变量。
+pub const FIXTURES_DIR_FLAG: &str = "--fixtures-dir";
+/// 夹具数据目录环境变量（与命令行等价）。
+pub const FIXTURES_DIR_ENV: &str = "BILIDD_FIXTURES_DIR";
+/// 启动即暂停夹具事件泵（G5a 截图/像素对照用：数据与进度保持确定）。
+pub const PUMP_PAUSED_FLAG: &str = "--pump-paused";
 
 /// 应用数据根：config/任务库/日志都挂在这里（G3 用它初始化 store/config）。
 #[derive(Debug, Clone)]
@@ -41,28 +47,50 @@ pub struct LaunchOptions {
     pub fixture: bool,
     /// 测试模式：允许 test bridge 命令（需编译期 feature 支持）。
     pub test: bool,
+    /// 夹具数据目录（--fixtures-dir / BILIDD_FIXTURES_DIR；None = 内置夹具）。
+    pub fixtures_dir: Option<PathBuf>,
+    /// 夹具事件泵启动即暂停（保证截图/像素对照确定性；测试桥可再恢复）。
+    pub pump_paused: bool,
 }
 
 impl LaunchOptions {
     /// 从命令行参数 + 环境变量解析（纯函数）。
     pub fn resolve(args: &[String], env: Option<&str>) -> Self {
+        Self::resolve_with_env(args, env, std::env::var(FIXTURES_DIR_ENV).ok().as_deref())
+    }
+
+    /// 完整解析（夹具目录的 env 与数据根 env 分开注入，便于离线单测）。
+    pub fn resolve_with_env(
+        args: &[String],
+        data_dir_env: Option<&str>,
+        fixtures_dir_env: Option<&str>,
+    ) -> Self {
         Self {
-            data_root: DataRoot::resolve(args, env),
+            data_root: DataRoot::resolve(args, data_dir_env),
             fixture: args.iter().any(|arg| arg == FIXTURE_FLAG),
             test: args.iter().any(|arg| arg == TEST_FLAG),
+            fixtures_dir: parse_path_flag(args, FIXTURES_DIR_FLAG)
+                .or_else(|| fixtures_dir_env.filter(|v| !v.trim().is_empty()).map(PathBuf::from)),
+            pump_paused: args.iter().any(|arg| arg == PUMP_PAUSED_FLAG),
         }
     }
 }
 
 /// 解析 --data-dir <path> 或 --data-dir=<path>（无值视为未提供）。
 fn parse_data_dir_flag(args: &[String]) -> Option<PathBuf> {
+    parse_path_flag(args, DATA_DIR_FLAG)
+}
+
+/// 通用路径开关解析：`<flag> <path>` 或 `<flag>=<path>`（空白值视为未提供）。
+fn parse_path_flag(args: &[String], flag: &str) -> Option<PathBuf> {
     let mut iter = args.iter();
+    let equals_prefix = format!("{flag}=");
     while let Some(arg) = iter.next() {
-        if let Some(value) = arg.strip_prefix("--data-dir=") {
+        if let Some(value) = arg.strip_prefix(&equals_prefix) {
             if !value.trim().is_empty() {
                 return Some(PathBuf::from(value));
             }
-        } else if arg == DATA_DIR_FLAG {
+        } else if arg == flag {
             if let Some(value) = iter.next() {
                 if !value.trim().is_empty() {
                     return Some(PathBuf::from(value));
@@ -137,6 +165,28 @@ mod tests {
         let near = LaunchOptions::resolve(&args(&["--fixtures", "--testing"]), None);
         assert!(!near.fixture);
         assert!(!near.test);
+    }
+
+    #[test]
+    fn fixtures_dir_and_pump_pause_flags_parse() {
+        let options = LaunchOptions::resolve_with_env(
+            &args(&["--fixtures-dir", "D:\\fixtures", "--pump-paused"]),
+            None,
+            Some("E:\\env-fixtures"),
+        );
+        assert_eq!(options.fixtures_dir, Some(PathBuf::from("D:\\fixtures")));
+        assert!(options.pump_paused);
+
+        let env_only = LaunchOptions::resolve_with_env(&args(&[]), None, Some("E:\\env-fixtures"));
+        assert_eq!(env_only.fixtures_dir, Some(PathBuf::from("E:\\env-fixtures")));
+        assert!(!env_only.pump_paused);
+
+        let equals = LaunchOptions::resolve_with_env(&args(&["--fixtures-dir=D:\\f"]), None, None);
+        assert_eq!(equals.fixtures_dir, Some(PathBuf::from("D:\\f")));
+        // 未知/近形开关不生效。
+        let near = LaunchOptions::resolve_with_env(&args(&["--fixtures", "--pump"]), None, None);
+        assert!(near.fixtures_dir.is_none());
+        assert!(!near.pump_paused);
     }
 
     #[test]

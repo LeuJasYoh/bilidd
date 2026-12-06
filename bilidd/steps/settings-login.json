@@ -1,0 +1,135 @@
+{
+  "about": {
+    "title": "设置 / 登录：设置项分组、主题/动画切换、登录二维码占位",
+    "why": "验证设置页配置行（config_show 真实命令）、主题与动画三态的真实切换（data-theme/data-motion）、登录模态在夹具下的二维码占位/错误态。"
+  },
+  "window": [
+    1024,
+    768
+  ],
+  "run": {
+    "settings": {
+      "theme": "light",
+      "motion": "off"
+    },
+    "data": {
+      "scenario": "settings-login"
+    }
+  },
+  "steps": [
+    {
+      "note": "切到设置页",
+      "control": {
+        "page": "settings"
+      },
+      "settle": true
+    },
+    {
+      "inspect": "settings-light"
+    },
+    {
+      "expect": {
+        "lastInspect.state.page": "settings",
+        "lastInspect.state.data.fixture": true,
+        "lastInspect.state.data.config.length": {
+          "$min": 8
+        },
+        "lastInspect.state.theme": "light",
+        "lastInspect.state.motion": "off",
+        "lastInspect.layout.tableRows": 0
+      }
+    },
+    {
+      "note": "设置分组/行数（下载/网络/画质/凭证/工具/外观/关于）",
+      "eval": "return { groups: document.querySelectorAll('.settings-page .s-group').length, rows: document.querySelectorAll('.settings-page .s-row').length, errors: document.querySelectorAll('.settings-page .field-error').length, dataDir: [...document.querySelectorAll('.settings-page .s-path')].map(function(el){ return el.textContent.trim(); }).find(function(t){ return t.length > 0; }) || '' };"
+    },
+    {
+      "expect": {
+        "lastEval.groups": {
+          "$min": 6
+        },
+        "lastEval.rows": {
+          "$min": 12
+        },
+        "lastEval.errors": 0,
+        "lastEval.dataDir": {
+          "$notEmpty": true
+        }
+      }
+    },
+    {
+      "note": "设置页（浅色）截图",
+      "capture": "settings-light"
+    },
+    {
+      "note": "点击主题切换「深色」（真实 store → html[data-theme]）",
+      "control": {
+        "js": "var btn = [...document.querySelectorAll('.theme-toggle button')].find(function(b){ return (b.getAttribute('aria-label') || '').indexOf('深色') === 0; }); if (!btn) throw new Error('缺深色按钮'); btn.click(); return true;"
+      },
+      "settle": true
+    },
+    {
+      "eval": "var btn = [...document.querySelectorAll('.theme-toggle button')].find(function(b){ return b.getAttribute('aria-pressed') === 'true'; }); return { theme: document.documentElement.dataset.theme || 'system', pressed: btn ? btn.getAttribute('aria-label') : '' };"
+    },
+    {
+      "expect": {
+        "lastEval.theme": "dark",
+        "lastEval.pressed": "深色主题"
+      }
+    },
+    {
+      "note": "设置页（深色）截图",
+      "capture": "settings-dark"
+    },
+    {
+      "note": "主题回到浅色（bridge 驱动真实 store + 后端锚点）",
+      "control": {
+        "theme": "light"
+      },
+      "settle": true
+    },
+    {
+      "note": "打开登录模态（设置页未登录的「登录」按钮）",
+      "control": {
+        "js": "var btn = [...document.querySelectorAll('.settings-page .s-group button')].find(function(b){ return b.textContent.trim() === '登录'; }); if (!btn) throw new Error('缺登录按钮'); btn.click(); return true;"
+      },
+      "wait": 300,
+      "settle": true
+    },
+    {
+      "eval": "var modal = document.querySelector('.n-modal'); var card = document.querySelector('.qr-card'); return { modal: !!modal && modal.offsetParent !== null, title: modal ? modal.textContent.replace(/\\s+/g, ' ') : '', qrCard: !!card, qrNote: document.querySelector('.qr-note')?.textContent.trim() ?? '', overlay: document.querySelector('.qr-overlay-title')?.textContent.trim() ?? '', errors: [...document.querySelectorAll('.n-modal .field-error')].map(function(el){ return el.textContent.trim(); }) };"
+    },
+    {
+      "note": "登录模态：标题/二维码白卡/二维码占位或夹具错误提示（--fixture 不登录、不发真实请求）",
+      "expect": {
+        "lastEval.modal": true,
+        "lastEval.title": {
+          "$contains": "登录哔哩哔哩"
+        },
+        "lastEval.qrCard": true,
+        "lastEval.qrNote": {
+          "$notEmpty": true
+        }
+      }
+    },
+    {
+      "note": "登录二维码模态截图",
+      "capture": "login-qr-placeholder"
+    },
+    {
+      "note": "关闭登录模态（Esc）",
+      "control": {
+        "js": "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true;"
+      },
+      "wait": 300,
+      "settle": true
+    },
+    {
+      "note": "axe-core 语义/对比度扫描（可选，gate=false 只记录不判失败）",
+      "axe": {
+        "label": "settings",
+        "gate": false
+      }
+    }
+  ]
+}

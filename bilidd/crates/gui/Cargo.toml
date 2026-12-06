@@ -39,9 +39,31 @@ contract = { path = "../contract" }
 session = { path = "../session" }
 
 # 可选：测试桥（R10/G5 用）。cargo test -p gui --features test-bridge 打开。
+# test-bridge 同时启用嵌入式 WebDriver 插件（tauri-plugin-wdio-webdriver，G5a）：
+# 内置 W3C WebDriver 服务，配合 @wdio/tauri-service driverProvider='embedded'，
+# 不需要 tauri-driver/msedgedriver。release 构建默认不含此 feature，插件与测试桥都不进发布包。
 [features]
 default = []
-test-bridge = []
+# custom-protocol：让 debug 构建也使用内嵌前端资源（否则 debug 默认按 dev 连 localhost:5173，
+# 自动化测试的 exe 会打开空白错误页）。tauri build / tauri dev 的差异在此显式化。
+test-bridge = ["dep:tauri-plugin-wdio-webdriver", "tauri/custom-protocol"]
+
+# 用 2.0.0-next（Linux 侧 gtk 0.19，与 tauri-plugin-dialog→rfd 的 gtk-sys 0.19 兼容；
+# 1.x 的 gtk 0.18 会让 cargo 在解析阶段报 links=gtk-3 冲突，Windows 构建同样解析全平台依赖）。
+# API 仍是 tauri_plugin_wdio_webdriver::init()（env TAURI_WEBDRIVER_PORT 决定端口）。
+[dependencies.tauri-plugin-wdio-webdriver]
+version = "2.0.0-next.1"
+optional = true
+
+# Windows 隔离窗口（G5a）：WS_EX_NOACTIVATE + SetWindowPos(HWND_BOTTOM, SWP_SHOWWINDOW|SWP_NOACTIVATE)、
+# 单实例命名互斥体。仅 Windows 需要；其它平台走默认窗口。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 # 数据根/参数解析/离线命令单测。

@@ -1,0 +1,196 @@
+{
+  "about": {
+    "title": "下载页：链接 → 预览 → 档位/偏好 → 入队 / 批量清单",
+    "why": "夹具后端离线解析：验证真实 command（resolve_preview/resolve_list/download_start）驱动的预览卡、真实返回档位、手选偏好弹层与入队/批量入口。"
+  },
+  "window": [
+    1024,
+    768
+  ],
+  "run": {
+    "settings": {
+      "theme": "light",
+      "motion": "off"
+    },
+    "data": {
+      "scenario": "download-page"
+    }
+  },
+  "steps": [
+    {
+      "note": "切到下载页",
+      "control": {
+        "page": "download"
+      },
+      "settle": true
+    },
+    {
+      "inspect": "download-empty"
+    },
+    {
+      "expect": {
+        "lastInspect.state.page": "download",
+        "lastInspect.state.data.fixture": true
+      }
+    },
+    {
+      "note": "空态提示可见（支持链接类型）",
+      "eval": "var card = document.querySelector('.download-page .hint-card'); return { visible: !!card && card.offsetParent !== null, types: document.querySelectorAll('.download-page .hint-list li').length };"
+    },
+    {
+      "expect": {
+        "lastEval.visible": true,
+        "lastEval.types": {
+          "$min": 3
+        }
+      }
+    },
+    {
+      "note": "下载页空态截图",
+      "capture": "download-empty"
+    },
+    {
+      "note": "输入链接（真实 textarea v-model）",
+      "control": {
+        "input": {
+          "selector": "#dl-input textarea",
+          "text": "https://www.bilibili.com/video/BV1xx411c7mD"
+        }
+      },
+      "wait": 150
+    },
+    {
+      "note": "点解析（真实 resolve_preview command → 预览投影）",
+      "control": {
+        "click": ".download-page .parse-btn"
+      },
+      "wait": 800,
+      "settle": true
+    },
+    {
+      "eval": "var card = document.querySelector('.download-page .preview-card'); return { preview: !!card, title: document.querySelector('.download-page .preview-title')?.textContent.trim() ?? '', files: document.querySelectorAll('.download-page .files-list .file-row').length, prefs: document.querySelectorAll('.download-page .pref-row .opt').length, enqueue: !!document.querySelector('.download-page .preview-footer button'), error: document.querySelector('.download-page .field-error')?.textContent.trim() ?? '' };"
+    },
+    {
+      "note": "预览：真实返回档位至少视频+音频两行，手选偏好三项，入队按钮可用，无错误",
+      "expect": {
+        "lastEval.preview": true,
+        "lastEval.title": {
+          "$notEmpty": true
+        },
+        "lastEval.files": {
+          "$min": 2
+        },
+        "lastEval.prefs": {
+          "$min": 3
+        },
+        "lastEval.enqueue": true,
+        "lastEval.error": ""
+      }
+    },
+    {
+      "note": "预览卡截图",
+      "capture": "download-preview"
+    },
+    {
+      "note": "打开画质偏好下拉（真实 NSelect，弹出层登记到 overlay 冻结源）",
+      "control": {
+        "js": "var sel = document.querySelector('.download-page .pref-row .n-select'); if (!sel) throw new Error('缺画质偏好'); var trigger = sel.querySelector('.n-base-selection, .n-select-trigger, .n-base-select-selector'); if (!trigger) throw new Error('缺下拉触发器'); trigger.click(); return true;"
+      },
+      "wait": 200,
+      "settle": true
+    },
+    {
+      "inspect": "download-pref-open"
+    },
+    {
+      "note": "下拉打开 → menu.overlays 含 pref-qn（真实交互状态）",
+      "expect": {
+        "lastInspect.menu.overlays": {
+          "$contains": "pref-qn"
+        }
+      }
+    },
+    {
+      "note": "偏好下拉打开截图",
+      "capture": "download-pref-open"
+    },
+    {
+      "note": "选中一个真实档位选项（点击第一项「自动」以外的真实档位）",
+      "control": {
+        "js": "var opts = [...document.querySelectorAll('.n-base-select-option')]; var target = opts.find(function(o){ return o.textContent.indexOf('1080P') >= 0; }) || opts[1] || opts[0]; if (!target) throw new Error('缺档位选项'); target.click(); return true;"
+      },
+      "wait": 200,
+      "settle": true
+    },
+    {
+      "eval": "var label = document.querySelector('.download-page .pref-row .opt .n-base-selection-label'); return { label: label ? label.textContent.trim() : '', overlays: 0 };"
+    },
+    {
+      "expect": {
+        "lastEval.label": {
+          "$notEmpty": true
+        }
+      }
+    },
+    {
+      "note": "入队（真实 download_start；夹具后端离线写占位文件）",
+      "control": {
+        "js": "var btn = [...document.querySelectorAll('.download-page .preview-footer button')].find(function(b){ return b.textContent.includes('入队'); }); if (!btn) throw new Error('缺入队按钮'); btn.click(); return true;"
+      },
+      "wait": 900,
+      "settle": true
+    },
+    {
+      "note": "入队无前端错误（夹具不登录、不发真实请求）",
+      "eval": "return { errors: [...document.querySelectorAll('.download-page .field-error')].map(function(el){ return el.textContent.trim(); }), downloadMode: !!document.querySelector('.download-page .preview-card') };"
+    },
+    {
+      "expect": {
+        "lastEval.errors.length": 0
+      }
+    },
+    {
+      "note": "入队后截图",
+      "capture": "download-after-enqueue"
+    },
+    {
+      "note": "批量清单：多行链接 → resolve_list（夹具 2 支持 + 1 不支持）",
+      "control": {
+        "input": {
+          "selector": "#dl-input textarea",
+          "text": "https://www.bilibili.com/video/BV1xx411c7mD\nhttps://www.bilibili.com/video/BV1yy411c7mE"
+        }
+      },
+      "wait": 150
+    },
+    {
+      "control": {
+        "click": ".download-page .parse-btn"
+      },
+      "wait": 800,
+      "settle": true
+    },
+    {
+      "eval": "var card = document.querySelector('.download-page .batch-card'); return { batch: !!card, rows: document.querySelectorAll('.download-page .batch-card .n-data-table-tr').length, title: document.querySelector('.download-page .batch-card .preview-title')?.textContent.trim() ?? '', footer: document.querySelector('.download-page .batch-card .preview-footer')?.textContent.replace(/\\s+/g, ' ').trim() ?? '' };"
+    },
+    {
+      "note": "批量卡：有行/标题/入队汇总；界面标注不支持项",
+      "expect": {
+        "lastEval.batch": true,
+        "lastEval.rows": {
+          "$min": 2
+        },
+        "lastEval.title": {
+          "$notEmpty": true
+        },
+        "lastEval.footer": {
+          "$contains": "已选"
+        }
+      }
+    },
+    {
+      "note": "批量清单截图",
+      "capture": "download-batch"
+    }
+  ]
+}

@@ -1,2 +1,5 @@
 allowBuilds:
+  # G5a：embedded WebDriver 用应用内 W3C 服务，不需要 edgedriver/geckodriver 的下载脚本。
+  edgedriver: false
   esbuild: true
+  geckodriver: false

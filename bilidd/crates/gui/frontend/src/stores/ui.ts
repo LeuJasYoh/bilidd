@@ -28,3 +28,8 @@ export function setOverlay(key: string, open: boolean): void {
 }
 
 export const overlayActive = computed(() => overlaySet.size > 0);
+
+/** 当前打开中的遮罩层键（测试桥 inspect.menu 用；顺序无意义）。 */
+export function overlayKeys(): string[] {
+  return [...overlaySet];
+}

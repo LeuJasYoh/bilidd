@@ -5,5 +5,9 @@ import { createApp } from "vue";
 import App from "./App.vue";
 // 全局样式：基础排版 + 应用骨架；设计令牌由 gen-theme 生成到 src/styles/tokens.css。
 import "./styles.css";
+import { installTestBridge } from "./test-bridge";
 
 createApp(App).mount("#app");
+
+// G5a：仅 test 构建 + --test 时暴露 window.__BILIDD_TEST__（release 静默跳过）。
+void installTestBridge();

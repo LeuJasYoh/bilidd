@@ -19,27 +19,246 @@ use driver::{
     BatchOutcome, BatchReport, BatchStatus, ListItem, ListItemKind, LoginState, MediaList,
     ProgressCallback, ProgressEvent, QrLoginFlow, QrPollOutcome, RefreshOutcome, Stage, StoredTask,
 };
-use ui_logic::{aggregate_batch, BatchItem, BatchItemState};
+use ui_logic::{aggregate_batch, project_row, BatchItem, BatchItemState, TaskRow, TaskSeed};
 
 use crate::backend::Backend;
 use crate::events::EventBridge;
-use crate::state::BatchSession;
+use crate::state::{BatchSession, TaskMeta};
 
 /// 夹具数据根下的输出子目录名（与 DriverConfig 默认一致）。
 const FIXTURE_OUTPUT_DIR: &str = "downloads";
 /// 夹具下载模拟的总字节数。
 const FIXTURE_TOTAL_BYTES: u64 = 12 * 1024 * 1024;
+/// 内置夹具任务（build 时内嵌；--fixtures-dir 可覆盖）。
+const BUILTIN_TASKS_JSON: &str = include_str!("../../../fixtures/tasks.json");
+/// 内置夹具批量（同上）。
+const BUILTIN_BATCH_JSON: &str = include_str!("../../../fixtures/batch.json");
+
+/// TaskSeed 允许的字段（严格解码：未知字段直接拒绝，防夹具出现应用真实不会有的状态）。
+const TASK_SEED_KEYS: &[&str] = &[
+    "task_id",
+    "title",
+    "owner",
+    "bvid",
+    "status",
+    "downloaded_bytes",
+    "total_bytes",
+    "speed_bps",
+    "qn",
+    "container",
+    "created_at",
+    "finished_at",
+    "list_name",
+    "error",
+    "cover_url",
+    "path",
+];
+/// BatchItem 允许的字段。
+const BATCH_ITEM_KEYS: &[&str] = &[
+    "index",
+    "title",
+    "state",
+    "downloaded_bytes",
+    "total_bytes",
+    "speed_bps",
+];
+
+/// tasks.json 外形（严格：只允许 about/tasks）。
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TasksFile {
+    about: String,
+    tasks: Vec<serde_json::Value>,
+}
+
+/// batch.json 外形（严格：只允许 about/batch_id/list_name/items）。
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchFile {
+    about: String,
+    batch_id: String,
+    #[serde(default)]
+    list_name: Option<String>,
+    items: Vec<serde_json::Value>,
+}
+
+/// 夹具批量数据（事件泵据此建初始批量会话）。
+#[derive(Debug, Clone)]
+pub struct FixtureBatch {
+    /// 说明（人读）。
+    pub about: String,
+    /// 批量 id（固定，断言锚点）。
+    pub batch_id: String,
+    /// 列表标题。
+    pub list_name: Option<String>,
+    /// 初始逐项状态（ui-logic BatchItem 类型，字段严格解码）。
+    pub items: Vec<BatchItem>,
+}
+
+/// 一套夹具数据：任务（ui-logic TaskSeed）+ 批量（ui-logic BatchItem）。
+#[derive(Debug, Clone)]
+pub struct FixtureSpec {
+    /// 任务夹具说明。
+    pub about: String,
+    /// 任务（严格解码成 ui-logic TaskSeed；投影成 TaskRow 再校验一次）。
+    pub tasks: Vec<TaskSeed>,
+    /// 批量夹具。
+    pub batch: FixtureBatch,
+}
+
+impl FixtureSpec {
+    /// 夹具声明的任务上下文（container/list_name/error/cover_url/path 在 G3 由 Runtime 缓存）。
+    pub fn task_metas(&self) -> Vec<(String, TaskMeta)> {
+        self.tasks
+            .iter()
+            .map(|seed| {
+                (
+                    seed.task_id.clone(),
+                    TaskMeta {
+                        list_name: seed.list_name.clone(),
+                        container: seed.container.clone(),
+                        error: seed.error.clone(),
+                        cover_url: seed.cover_url.clone(),
+                        path: seed.path.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+}
+
+/// 严格解码 JSON 对象字段：未知字段说明夹具写错（防应用真实不会有的状态）。
+fn ensure_known_keys(value: &serde_json::Value, allowed: &[&str], what: &str) -> Result<(), String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{what} 必须是 JSON 对象"))?;
+    for key in object.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("{what} 含未知字段 {key}（ui-logic 类型不接受）"));
+        }
+    }
+    Ok(())
+}
+
+/// 解码任务：字段严格 → ui-logic TaskSeed → project 成 TaskRow 再序列化校验。
+fn decode_task(value: &serde_json::Value, label: &str) -> Result<TaskSeed, String> {
+    ensure_known_keys(value, TASK_SEED_KEYS, &format!("{label} 任务"))?;
+    let seed: TaskSeed = serde_json::from_value(value.clone())
+        .map_err(|error| format!("{label} 任务字段类型错误（ui-logic TaskSeed）：{error}"))?;
+    // 投影成 ui-logic 视图模型再走一遍 serde，确保 TaskRow 契约也接受。
+    let row = project_row(&seed);
+    let row_json = serde_json::to_value(&row)
+        .map_err(|error| format!("{label} 任务投影序列化失败：{error}"))?;
+    serde_json::from_value::<TaskRow>(row_json)
+        .map_err(|error| format!("{label} 任务投影不是合法 ui-logic TaskRow：{error}"))?;
+    Ok(seed)
+}
+
+/// 解码批量项：字段严格 → ui-logic BatchItem。
+fn decode_batch_item(value: &serde_json::Value, label: &str) -> Result<BatchItem, String> {
+    ensure_known_keys(value, BATCH_ITEM_KEYS, &format!("{label} 批量项"))?;
+    serde_json::from_value(value.clone())
+        .map_err(|error| format!("{label} 批量项字段类型错误（ui-logic BatchItem）：{error}"))
+}
+
+/// 从 JSON 文本解析一套夹具（tasks.json + batch.json）。
+pub fn parse_fixtures(
+    tasks_json: &str,
+    batch_json: &str,
+    label: &str,
+) -> Result<FixtureSpec, String> {
+    let tasks_file: TasksFile = serde_json::from_str(tasks_json)
+        .map_err(|error| format!("{label}/tasks.json 解析失败：{error}"))?;
+    let batch_file: BatchFile = serde_json::from_str(batch_json)
+        .map_err(|error| format!("{label}/batch.json 解析失败：{error}"))?;
+
+    let tasks = tasks_file
+        .tasks
+        .iter()
+        .enumerate()
+        .map(|(index, value)| decode_task(value, &format!("{label} 第 {index} 个")))
+        .collect::<Result<Vec<_>, _>>()?;
+    if tasks.is_empty() {
+        return Err(format!("{label}/tasks.json 至少要有 1 个任务"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for seed in &tasks {
+        if !seen.insert(seed.task_id.clone()) {
+            return Err(format!("{label}/tasks.json 任务 id 重复：{}", seed.task_id));
+        }
+    }
+
+    let items = batch_file
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, value)| decode_batch_item(value, &format!("{label} 第 {index} 项")))
+        .collect::<Result<Vec<_>, _>>()?;
+    if items.is_empty() {
+        return Err(format!("{label}/batch.json 至少要有 1 个条目"));
+    }
+
+    Ok(FixtureSpec {
+        about: tasks_file.about,
+        tasks,
+        batch: FixtureBatch {
+            about: batch_file.about,
+            batch_id: batch_file.batch_id,
+            list_name: batch_file.list_name,
+            items,
+        },
+    })
+}
+
+/// 内置夹具（编译期内嵌 fixtures/tasks.json + fixtures/batch.json）。
+pub fn builtin_fixtures() -> FixtureSpec {
+    parse_fixtures(BUILTIN_TASKS_JSON, BUILTIN_BATCH_JSON, "内置")
+        .unwrap_or_else(|error| panic!("内置夹具非法（会导致启动失败）：{error}"))
+}
+
+/// 读取夹具目录（--fixtures-dir）；目录缺失/文件缺失/字段错都拒绝启动（测试夹具错误必须响亮）。
+pub fn load_fixtures_dir(dir: &std::path::Path) -> Result<FixtureSpec, String> {
+    let tasks_path = dir.join("tasks.json");
+    let batch_path = dir.join("batch.json");
+    let tasks_json = std::fs::read_to_string(&tasks_path)
+        .map_err(|error| format!("读取 {} 失败：{error}", tasks_path.display()))?;
+    let batch_json = std::fs::read_to_string(&batch_path)
+        .map_err(|error| format!("读取 {} 失败：{error}", batch_path.display()))?;
+    parse_fixtures(&tasks_json, &batch_json, &dir.display().to_string())
+}
+
+/// 按启动参数选择夹具：--fixtures-dir 覆盖，否则内置。
+pub fn load_fixtures(dir: Option<&std::path::Path>) -> Result<FixtureSpec, String> {
+    match dir {
+        Some(dir) => load_fixtures_dir(dir),
+        None => Ok(builtin_fixtures()),
+    }
+}
 
 /// 离线夹具内核：所有方法返回固定数据，下载用定时回调模拟。
 pub struct FixtureBackend {
     data_root: PathBuf,
+    /// 任务夹具（TaskSeed → StoredTask；顺序 = 表顺序）。
+    tasks: Vec<StoredTask>,
 }
 
 impl FixtureBackend {
-    /// 由数据根构造（产物写 data-dir/downloads）。
+    /// 由数据根构造（内置夹具；产物写 data-dir/downloads）。
     pub fn new(data_root: impl Into<PathBuf>) -> Self {
+        Self::from_fixtures(data_root, builtin_fixtures())
+    }
+
+    /// 用指定夹具构造（G5a：--fixtures-dir 覆盖内置数据）。
+    pub fn from_fixtures(data_root: impl Into<PathBuf>, spec: FixtureSpec) -> Self {
+        let tasks = spec
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(index, seed)| stored_from_seed(seed, index))
+            .collect();
         Self {
             data_root: data_root.into(),
+            tasks,
         }
     }
 
@@ -52,84 +271,6 @@ impl FixtureBackend {
             .or_else(|| identity.ep_id.map(|ep| format!("ep{ep}")))
             .unwrap_or_else(|| "unknown".to_owned());
         format!("fixture-task-{key}-{}", identity.cid)
-    }
-
-    /// 夹具任务库（进行中表 + 已完成表按状态划分）。
-    fn fixture_tasks(&self) -> Vec<StoredTask> {
-        vec![
-            fixture_stored(
-                0,
-                "fixture-1",
-                "【4K HDR】城市夜景延时摄影 · 重制版",
-                "影像记录者",
-                TaskStatus::Downloading,
-                0.45,
-                Some(1.0),
-                120,
-                1_700_000_300,
-                None,
-            ),
-            fixture_stored(
-                1,
-                "fixture-2",
-                "直播回放 · 深夜电台（总量未知）",
-                "直播姬",
-                TaskStatus::Downloading,
-                0.2,
-                None,
-                80,
-                1_700_000_200,
-                None,
-            ),
-            fixture_stored(
-                2,
-                "fixture-3",
-                "游戏实况 精选剪辑",
-                "老番茄",
-                TaskStatus::Paused,
-                0.62,
-                Some(1.0),
-                80,
-                1_700_000_100,
-                None,
-            ),
-            fixture_stored(
-                3,
-                "fixture-4",
-                "番剧：间谍过家家 第 12 话",
-                "番剧搬运工",
-                TaskStatus::Failed,
-                0.34,
-                Some(1.0),
-                80,
-                1_700_000_050,
-                None,
-            ),
-            fixture_stored(
-                4,
-                "fixture-5",
-                "城市夜景延时摄影合集",
-                "影像记录者",
-                TaskStatus::Completed,
-                1.0,
-                Some(1.0),
-                80,
-                1_699_999_000,
-                Some(1_699_999_800),
-            ),
-            fixture_stored(
-                5,
-                "fixture-6",
-                "编程教程：Rust 入门到实践",
-                "码农高天",
-                TaskStatus::Completed,
-                1.0,
-                Some(1.0),
-                116,
-                1_699_998_000,
-                Some(1_699_998_600),
-            ),
-        ]
     }
 
     fn ensure_output_dir(&self) -> CoreResult<PathBuf> {
@@ -151,46 +292,42 @@ impl FixtureBackend {
     }
 }
 
-/// 构造一条夹具 StoredTask（进度按比例；downloaded_ratio=0.45 表示 45%）。
-#[allow(clippy::too_many_arguments)]
-fn fixture_stored(
-    index: u64,
-    task_id: &str,
-    title: &str,
-    owner: &str,
-    status: TaskStatus,
-    downloaded_ratio: f64,
-    total_mib: Option<f64>,
-    qn: u32,
-    created_time: i64,
-    completed_time: Option<i64>,
-) -> StoredTask {
+/// ui-logic TaskSeed（严格夹具契约）→ driver StoredTask（夹具内核只认这个方向）。
+///
+/// 夹具 JSON 就是 ui-logic 视图模型输入（TaskSeed）的形态：字段少/类型错/未知字段在
+/// 解析阶段拒绝；这里只补 driver 侧身份字段（cid 用序号造，保证 id 唯一且稳定）。
+fn stored_from_seed(seed: &TaskSeed, index: usize) -> StoredTask {
     let identity = TaskIdentity {
         kind: MediaKind::Video,
-        bvid: Some(format!("BV1fixture{index:02}")),
-        aid: Some(90_000 + index),
-        cid: 1000 + index,
+        bvid: seed
+            .bvid
+            .clone()
+            .or_else(|| Some(format!("BV1fixture{index:02}"))),
+        aid: Some(90_000 + index as u64),
+        cid: 1000 + index as u64,
         ep_id: None,
         season_id: None,
-        qn,
+        qn: seed.qn,
         codecid: 7,
         audio_id: 30280,
     };
-    let total_bytes = total_mib.map(|mib| (mib * 1024.0 * 1024.0) as u64);
-    let downloaded_bytes = total_bytes
-        .map(|total| (total as f64 * downloaded_ratio.clamp(0.0, 1.0)) as u64)
-        .unwrap_or((downloaded_ratio * 32.0 * 1024.0 * 1024.0) as u64);
-    let mut task = StoredTask::new(task_id, identity, title, created_time);
-    task.owner = owner.to_owned();
-    task.completed_time = completed_time;
+    let mut task = StoredTask::new(
+        seed.task_id.clone(),
+        identity,
+        seed.title.clone(),
+        seed.created_at,
+    );
+    task.owner = seed.owner.clone();
+    task.completed_time = seed.finished_at;
     task.snapshot = ProgressSnapshot {
-        task_id: task_id.to_owned(),
+        task_id: seed.task_id.clone(),
         seq: 7,
-        status,
-        downloaded_bytes,
-        total_bytes,
-        speed_bps: if status == TaskStatus::Downloading {
-            Some(6.0 * 1024.0 * 1024.0)
+        status: seed.status,
+        downloaded_bytes: seed.downloaded_bytes,
+        total_bytes: seed.total_bytes,
+        // 只有下载中展示速度（ui-logic 语义；夹具也不伪造其它状态的速度）。
+        speed_bps: if seed.status == TaskStatus::Downloading {
+            seed.speed_bps
         } else {
             None
         },
@@ -527,7 +664,8 @@ impl Backend for FixtureBackend {
 
     fn list_tasks(&self, completed: bool, limit: Option<usize>) -> CoreResult<Vec<StoredTask>> {
         let mut tasks: Vec<StoredTask> = self
-            .fixture_tasks()
+            .tasks
+            .clone()
             .into_iter()
             .filter(|task| (task.status() == TaskStatus::Completed) == completed)
             .collect();
@@ -720,29 +858,24 @@ pub struct FixturePump {
 }
 
 impl FixturePump {
-    /// 构造并建立一个长期批量会话（批量事件都打在这个 id 上）。
+    /// 构造并建立一个长期批量会话（内置 batch.json；批量事件都打在这个 id 上）。
     pub fn new(bridge: EventBridge) -> Self {
-        let batch_id = "fixture-batch".to_owned();
-        let list = fixture_list();
-        let list_name = list.title.clone();
-        let batch_titles: Vec<String> = list.items.iter().map(|item| item.title.clone()).collect();
-        let batch_items: Vec<BatchItem> = list
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| BatchItem {
-                index,
-                title: item.title.clone(),
-                state: BatchItemState::Pending,
-                downloaded_bytes: 0,
-                total_bytes: None,
-                speed_bps: None,
-            })
-            .collect();
+        Self::with_batch(bridge, builtin_fixtures().batch)
+    }
+
+    /// 用指定批量夹具构造（--fixtures-dir 覆盖）：初始逐项状态来自 ui-logic BatchItem。
+    pub fn with_batch(bridge: EventBridge, batch: FixtureBatch) -> Self {
+        let FixtureBatch {
+            batch_id,
+            list_name,
+            items,
+            ..
+        } = batch;
+        let batch_titles: Vec<String> = items.iter().map(|item| item.title.clone()).collect();
         bridge.runtime().create_batch(BatchSession::new(
             batch_id.clone(),
             list_name.clone(),
-            batch_items,
+            items,
         ));
         Self {
             bridge,
@@ -757,6 +890,11 @@ impl FixturePump {
             list_name,
             downloaded: 0,
         }
+    }
+
+    /// 建立会话后先推一条批量事件：让界面立即可见批量条（夹具泵暂停时截图也确定）。
+    pub fn announce(&self) {
+        announce_batch(&self.bridge, &self.batch_id);
     }
 
     /// 推进一步（单测可直接驱动；生产由 spawn_pump 定时调用）。
@@ -882,14 +1020,77 @@ impl FixturePump {
 }
 
 /// 启动夹具事件泵（每 interval_ms 推进一步；仅 --fixture 模式调用）。
-pub fn spawn_pump(bridge: EventBridge, interval_ms: u64) {
+///
+/// G5a：--pump-paused 启动即暂停（首帧批量会话已建好但不再推进），保证截图/像素对照
+/// 的数据确定性；测试桥的 test_pump 可在步骤里恢复/再暂停。
+pub fn spawn_pump(
+    bridge: EventBridge,
+    interval_ms: u64,
+    paused: bool,
+    batch: Option<FixtureBatch>,
+) {
+    bridge.runtime().set_pump_paused(paused);
+    let runtime = bridge.runtime().clone();
     tauri::async_runtime::spawn(async move {
-        let mut pump = FixturePump::new(bridge);
+        let mut pump = match batch {
+            Some(batch) => FixturePump::with_batch(bridge, batch),
+            None => FixturePump::new(bridge),
+        };
+        // 先发一条批量事件：批量条立即可见（暂停泵时也有稳定首帧）。
+        pump.announce();
         loop {
             tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+            if runtime.pump_paused() {
+                continue;
+            }
             pump.tick();
         }
     });
+}
+
+/// 给指定批量会话重发一条 ItemProgress（载荷固定，截图可重复）。
+///
+/// 用途：夹具泵暂停时界面也要能看到批量条；事件必须在 WebView 监听器就绪后发，
+/// 所以 lib.rs 的 on_page_load 会再调一次（首帧前发的会丢）。
+pub fn announce_batch(bridge: &EventBridge, batch_id: &str) {
+    let Some(session) = bridge.runtime().batch(batch_id) else {
+        return;
+    };
+    let Some(item0) = session.items.first() else {
+        return;
+    };
+    let index = item0.index;
+    let item = BatchItemRef {
+        index,
+        title: item0.title.clone(),
+        bvid: Some(format!("BV1fixture{index:02}")),
+        aid: None,
+        ep_id: None,
+        input: Some(format!("BV1fixture{index:02}")),
+    };
+    bridge.batch(
+        batch_id,
+        &fixture_batch_event(
+            BatchEventKind::ItemProgress {
+                item,
+                event: ProgressEvent {
+                    task_id: format!("fixture-task-{index}"),
+                    seq: 1,
+                    stage: Stage::Download,
+                    downloaded_bytes: item0.downloaded_bytes,
+                    total_bytes: item0.total_bytes.or(Some(FIXTURE_TOTAL_BYTES)),
+                    speed_bps: item0.speed_bps,
+                    percent: item0.percent().unwrap_or(0.0),
+                    message: "下载中（夹具）".to_owned(),
+                },
+            },
+            session.items.len(),
+            0,
+            0,
+            0,
+            0,
+        ),
+    );
 }
 
 #[cfg(test)]
@@ -935,7 +1136,7 @@ mod tests {
         let parsed: crate::dto::UiBatchEvent =
             serde_json::from_value(batches[0].clone()).expect("batch payload 契约");
         assert_eq!(parsed.batch_id, "fixture-batch");
-        assert_eq!(parsed.progress.total, 3);
+        assert_eq!(parsed.progress.total, 4, "batch.json 有 4 项");
 
         let task_events = sink.payloads(EVENT_TASKS);
         let task_reasons: Vec<String> = task_events
@@ -1054,11 +1255,79 @@ mod tests {
         let backend = FixtureBackend::new(dir.path());
         let in_progress = backend.list_tasks(false, None).unwrap();
         let completed = backend.list_tasks(true, None).unwrap();
-        assert_eq!(in_progress.len(), 4);
+        assert_eq!(in_progress.len(), 6, "fixtures/tasks.json 进行中 6 条");
         assert_eq!(completed.len(), 2);
         assert!(in_progress
             .iter()
             .all(|task| task.status() != TaskStatus::Completed));
         assert_eq!(backend.list_tasks(false, Some(2)).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn builtin_fixtures_decode_strictly_and_cover_all_states() {
+        let spec = builtin_fixtures();
+        assert_eq!(spec.tasks.len(), 8);
+        assert_eq!(spec.batch.items.len(), 4);
+        assert_eq!(spec.batch.batch_id, "fixture-batch");
+        // 覆盖：排队/下载中/暂停/合并/完成/失败 + 未知总量。
+        for want in [
+            TaskStatus::Queued,
+            TaskStatus::Downloading,
+            TaskStatus::Paused,
+            TaskStatus::Merging,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+        ] {
+            assert!(
+                spec.tasks.iter().any(|task| task.status == want),
+                "夹具缺状态 {want:?}"
+            );
+        }
+        assert!(spec
+            .tasks
+            .iter()
+            .any(|task| task.status == TaskStatus::Downloading && task.total_bytes.is_none()));
+        // 上下文（容器/列表/失败原因/交付路径）能从 TaskSeed 恢复。
+        let metas = spec.task_metas();
+        assert!(metas.iter().any(|(_, meta)| meta.list_name.is_some()));
+        assert!(metas.iter().any(|(_, meta)| meta.error.is_some()));
+        assert!(metas.iter().any(|(_, meta)| meta.path.is_some()));
+    }
+
+    #[test]
+    fn fixture_json_rejects_unknown_fields_and_bad_types() {
+        let base_tasks = r#"{
+            "about": "t",
+            "tasks": [{
+                "task_id": "t1", "title": "x", "owner": "u", "bvid": null,
+                "status": "Downloading", "downloaded_bytes": 1, "total_bytes": 2,
+                "speed_bps": 3.0, "qn": 80, "container": null, "created_at": 1,
+                "finished_at": null, "list_name": null, "error": null,
+                "cover_url": null, "path": null
+            }]
+        }"#;
+        let batch = r#"{ "about": "b", "batch_id": "b1", "items": [
+            { "index": 0, "title": "i", "state": "pending",
+              "downloaded_bytes": 0, "total_bytes": null, "speed_bps": null }
+        ] }"#;
+        assert!(parse_fixtures(base_tasks, batch, "ok").is_ok());
+
+        // 未知字段（应用真实不会有的状态）必须拒绝。
+        let unknown = base_tasks.replace(r#""container": null"#, r#""container": null, "surprise": 1"#);
+        let error = parse_fixtures(&unknown, batch, "bad").unwrap_err();
+        assert!(error.contains("surprise"), "错误应指出字段：{error}");
+
+        // 字段类型错误（status 不在枚举内）必须拒绝。
+        let bad_status = base_tasks.replace(r#""Downloading""#, r#""Exploding""#);
+        assert!(parse_fixtures(&bad_status, batch, "bad").is_err());
+
+        // 批量项字段类型错误必须拒绝。
+        let bad_batch = batch.replace(r#""pending""#, r#""flying""#);
+        assert!(parse_fixtures(base_tasks, &bad_batch, "bad").is_err());
+
+        // 重复任务 id 拒绝：把同一个任务对象复制一份。
+        let duplicate_task = r##"{"task_id":"t1","title":"y","owner":"u","bvid":null,"status":"Queued","downloaded_bytes":0,"total_bytes":null,"speed_bps":null,"qn":80,"container":null,"created_at":1,"finished_at":null,"list_name":null,"error":null,"cover_url":null,"path":null},"##;
+        let dup = base_tasks.replace(r#""tasks": [{"#, &format!(r#""tasks": [{duplicate_task}"#));
+        assert!(parse_fixtures(&dup, batch, "dup").is_err());
     }
 }

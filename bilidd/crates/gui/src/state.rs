@@ -233,6 +233,8 @@ pub struct Runtime {
     motion: Mutex<MotionMode>,
     event_log: Mutex<VecDeque<LoggedEvent>>,
     last_event_ms: AtomicU64,
+    /// 夹具事件泵是否暂停（G5a：截图/像素对照时数据保持确定）。
+    pump_paused: std::sync::atomic::AtomicBool,
     modes: ModeFlags,
 }
 
@@ -251,8 +253,19 @@ impl Runtime {
             motion: Mutex::new(MotionMode::System),
             event_log: Mutex::new(VecDeque::new()),
             last_event_ms: AtomicU64::new(now_millis()),
+            pump_paused: std::sync::atomic::AtomicBool::new(false),
             modes,
         }
+    }
+
+    /// 夹具事件泵是否暂停。
+    pub fn pump_paused(&self) -> bool {
+        self.pump_paused.load(Ordering::Relaxed)
+    }
+
+    /// 设置夹具事件泵暂停（仅测试桥/启动参数调用）。
+    pub fn set_pump_paused(&self, paused: bool) {
+        self.pump_paused.store(paused, Ordering::Relaxed);
     }
 
     /// 启动模式。

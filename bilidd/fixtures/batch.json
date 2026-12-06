@@ -1,0 +1,39 @@
+{
+  "about": "bilidd GUI 夹具批量（--fixture 事件泵的初始会话；字段是 ui-logic BatchItem 严格契约）",
+  "batch_id": "fixture-batch",
+  "list_name": "夹具收藏夹",
+  "items": [
+    {
+      "index": 0,
+      "title": "夹具视频一",
+      "state": "running",
+      "downloaded_bytes": 4194304,
+      "total_bytes": 12582912,
+      "speed_bps": 6291456
+    },
+    {
+      "index": 1,
+      "title": "夹具视频二（总量未知）",
+      "state": "running",
+      "downloaded_bytes": 2097152,
+      "total_bytes": null,
+      "speed_bps": 3145728
+    },
+    {
+      "index": 2,
+      "title": "夹具番剧一",
+      "state": "pending",
+      "downloaded_bytes": 0,
+      "total_bytes": null,
+      "speed_bps": null
+    },
+    {
+      "index": 3,
+      "title": "夹具缺身份条目",
+      "state": "failed",
+      "downloaded_bytes": 0,
+      "total_bytes": null,
+      "speed_bps": null
+    }
+  ]
+}

@@ -1,0 +1,206 @@
+{
+  "about": {
+    "title": "任务页：各状态行 / 列 / 排序 / 搜索 / 多选 / 批量条",
+    "why": "夹具离线数据 + 真实 store/命令路径：验证任务表在不同状态、排序、筛选、多选与批量进度条下的稳定渲染（截图供像素对照）。"
+  },
+  "window": [
+    1024,
+    768
+  ],
+  "run": {
+    "settings": {
+      "theme": "light",
+      "motion": "off"
+    },
+    "data": {
+      "scenario": "tasks-page"
+    }
+  },
+  "steps": [
+    {
+      "note": "切到任务页（navigate 真实 store + 后端测试锚点）",
+      "control": {
+        "page": "tasks"
+      },
+      "settle": true
+    },
+    {
+      "note": "首帧快照",
+      "inspect": "tasks-initial"
+    },
+    {
+      "note": "各状态行与表头列都在（夹具 6 进行中 / 2 已完成，覆盖排队/下载/暂停/合并/失败）",
+      "expect": {
+        "lastInspect.state.page": "tasks",
+        "lastInspect.state.data.fixture": true,
+        "lastInspect.state.data.startup_error": null,
+        "lastInspect.state.data.in_progress.length": {
+          "$min": 6
+        },
+        "lastInspect.state.data.completed.length": {
+          "$min": 2
+        },
+        "lastInspect.layout.tableRows": {
+          "$min": 6
+        },
+        "lastInspect.columns.length": {
+          "$min": 7
+        },
+        "lastInspect.state.motion": "off",
+        "lastInspect.animations.length": {
+          "$max": 0
+        }
+      }
+    },
+    {
+      "note": "多状态行首帧截图",
+      "capture": "tasks-initial"
+    },
+    {
+      "note": "按任务标题排序（真实表头按钮点击，aria-sort 由前端交互状态驱动）",
+      "control": {
+        "js": "var btn = document.querySelector('.tasks-page th.col-title button.th-btn'); if (!btn) throw new Error('缺标题排序按钮'); btn.click(); return true;"
+      },
+      "settle": true
+    },
+    {
+      "note": "读回排序态：aria-sort 非空 + 行仍在",
+      "eval": "var th = document.querySelector('.tasks-page th.col-title'); return { ariaSort: th ? th.getAttribute('aria-sort') : null, rows: document.querySelectorAll('.tasks-page tbody tr').length };"
+    },
+    {
+      "expect": {
+        "lastEval.ariaSort": {
+          "$notEmpty": true
+        },
+        "lastEval.rows": {
+          "$min": 6
+        }
+      }
+    },
+    {
+      "note": "排序后截图",
+      "capture": "tasks-sorted"
+    },
+    {
+      "note": "搜索「城市」（进行中表里 fixture-1 命中；已完成表的同名标题不参与当前表筛选）",
+      "control": {
+        "input": {
+          "selector": ".tasks-search input",
+          "text": "城市"
+        }
+      },
+      "wait": 500,
+      "settle": true
+    },
+    {
+      "note": "读回搜索过滤结果",
+      "eval": "return { rows: document.querySelectorAll('.tasks-page tbody tr').length, titles: [...document.querySelectorAll('.tasks-page tbody .task-title')].map(function(el){ return el.textContent.trim(); }).join('|') };"
+    },
+    {
+      "expect": {
+        "lastEval.rows": {
+          "$min": 1
+        },
+        "lastEval.titles": {
+          "$contains": "城市"
+        }
+      }
+    },
+    {
+      "note": "搜索过滤截图",
+      "capture": "tasks-search"
+    },
+    {
+      "note": "清空搜索（输入框置空）",
+      "control": {
+        "input": {
+          "selector": ".tasks-search input",
+          "text": ""
+        }
+      },
+      "wait": 500,
+      "settle": true
+    },
+    {
+      "note": "多选第一行（真实 checkbox → selection 状态 → 批量操作条）",
+      "control": {
+        "js": "var box = document.querySelector('.tasks-page tbody tr [role=\\\"checkbox\\\"]'); if (!box) throw new Error('缺行复选框'); box.click(); return true;"
+      },
+      "settle": true
+    },
+    {
+      "eval": "var bar = document.querySelector('.tasks-page .batch-bar'); return { selected: document.querySelectorAll('.tasks-page tbody tr.task-row--checked').length, batchBar: !!bar, text: bar ? bar.textContent.replace(/\\s+/g, ' ').trim() : '' };"
+    },
+    {
+      "expect": {
+        "lastEval.selected": {
+          "$min": 1
+        },
+        "lastEval.batchBar": true,
+        "lastEval.text": {
+          "$contains": "已选"
+        }
+      }
+    },
+    {
+      "note": "多选批量条截图",
+      "capture": "tasks-selected"
+    },
+    {
+      "note": "清除选择（多选条按钮）",
+      "control": {
+        "js": "var btn = [...document.querySelectorAll('.tasks-page .batch-bar button')].find(function(b){ return b.textContent.trim() === '清除选择'; }); if (!btn) throw new Error('缺清除选择'); btn.click(); return true;"
+      },
+      "settle": true
+    },
+    {
+      "note": "批量进度条（夹具事件泵 announce 的批量事件 → BatchStrip）",
+      "eval": "var strip = document.querySelector('.tasks-page .batch-strip'); return { visible: !!strip && strip.offsetParent !== null, text: strip ? strip.textContent.replace(/\\s+/g, ' ').trim() : '', batchBar: !!document.querySelector('.tasks-page .batch-bar') };"
+    },
+    {
+      "expect": {
+        "lastEval.visible": true,
+        "lastEval.text": {
+          "$contains": "夹具收藏夹"
+        },
+        "lastEval.batchBar": false
+      }
+    },
+    {
+      "note": "冻结行序：指针进入表格（真实 mouseenter → holdOrderOnHover → 冻结提示）",
+      "control": {
+        "js": "var wrap = document.querySelector('.tasks-page .table-wrap'); if (!wrap) throw new Error('缺表格容器'); wrap.dispatchEvent(new MouseEvent('mouseenter')); return true;"
+      },
+      "settle": true
+    },
+    {
+      "eval": "var pill = document.querySelector('.tasks-page .freeze-pill'); return { frozen: !!pill && pill.offsetParent !== null, text: pill ? pill.textContent.replace(/\\s+/g, ' ').trim() : '' };"
+    },
+    {
+      "expect": {
+        "lastEval.frozen": true,
+        "lastEval.text": {
+          "$contains": "行序冻结"
+        }
+      }
+    },
+    {
+      "note": "批量条 + 冻结提示截图",
+      "capture": "tasks-batch-frozen"
+    },
+    {
+      "note": "指针离开表格（mouseleave 解冻）",
+      "control": {
+        "js": "var wrap = document.querySelector('.tasks-page .table-wrap'); wrap.dispatchEvent(new MouseEvent('mouseleave')); return true;"
+      },
+      "settle": true
+    },
+    {
+      "note": "axe-core 语义/对比度扫描（可选，gate=false 只记录不判失败）",
+      "axe": {
+        "label": "tasks",
+        "gate": false
+      }
+    }
+  ]
+}

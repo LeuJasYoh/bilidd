@@ -138,10 +138,10 @@ pub fn estimated_bytes(bandwidth_bps: Option<u64>, duration_secs: Option<u64>) -
 pub fn quality_hint(qn: u32) -> Option<String> {
     match qn {
         112 | 116 | 120 => {
-            Some("该档位通常需要大会员；无权益时解析结果会自动回退到可用档位".to_owned())
+            Some("需大会员；无权益时自动回退".to_owned())
         }
         122 | 125 | 126 | 127 => {
-            Some("该档位通常需要大会员，且部分播放器不支持（8K/HDR/杜比视界）".to_owned())
+            Some("需大会员；部分播放器不支持".to_owned())
         }
         _ => None,
     }

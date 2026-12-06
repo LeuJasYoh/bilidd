@@ -54,7 +54,7 @@ async function tryEnqueue(): Promise<void> {
 
 // ---------- 手选偏好（本次入队 opts） ----------
 
-const qnOptions = [{ value: "auto", label: "自动（跟随解析结果）" }, ...QN_OPTIONS.map((q) => ({ value: String(q.value), label: q.label }))];
+const qnOptions = [{ value: "auto", label: "自动" }, ...QN_OPTIONS.map((q) => ({ value: String(q.value), label: q.label }))];
 
 const prefQnModel = computed<string>({
   get: () => (dl.prefQn == null ? "auto" : String(dl.prefQn)),
@@ -160,7 +160,7 @@ const batchColumns = computed<DataTableColumns<ListItemView>>(() => [
     },
   },
   {
-    title: "画质（全局偏好）",
+    title: "画质",
     key: "qn",
     width: 190,
     render: (r) =>
@@ -174,7 +174,7 @@ const batchColumns = computed<DataTableColumns<ListItemView>>(() => [
                 disabled: true,
                 consistentMenuWidth: false,
               }),
-            default: () => "v1 批量使用全局画质偏好（下方统一设置）；逐行覆盖待后端支持",
+            default: () => "批量统一画质，见下方选项",
           })
         : h("span", { class: "bi-na" }, "—"),
   },
@@ -190,7 +190,7 @@ const batchConfirmShow = ref(false);
 
 const batchConfirmBody = computed(() => {
   const title = dl.list?.title ? `（${dl.list.title}）` : "";
-  return `将入队 ${batchCounts.value.checked} 个视频${title}。大小以下载时探测为准。`;
+  return `${batchCounts.value.checked} 个视频${title}`;
 });
 const batchConfirmHint = computed(() => {
   const skipped = batchCounts.value.skipped > 0 ? ` · 跳过 ${batchCounts.value.skipped} 个已完成` : "";
@@ -198,7 +198,7 @@ const batchConfirmHint = computed(() => {
 });
 const dupBody = computed(() => {
   const state = dupTask.value ? `（${dupTask.value.status_text}）` : "";
-  return `「${dl.preview?.title ?? ""}」已在任务列表中${state}。要继续加入一个新任务吗？`;
+  return `「${dl.preview?.title ?? ""}」已有下载任务${state}`;
 });
 
 // 演示直达：?demo=preview|batch|dup（截图/快速体验，仅浏览器降级）。
@@ -219,21 +219,20 @@ onMounted(async () => {
     <header class="page-head">
       <div>
         <h1 class="page-title">下载</h1>
-        <p class="page-sub">粘贴链接 → 解析预览 → 确认入队（匿名可用，登录解锁更高清晰度）</p>
       </div>
     </header>
 
     <!-- 链接输入 -->
     <div class="card input-card">
-      <label class="field-label" for="dl-input">视频 / 合集链接</label>
       <div class="input-row">
         <NInput
           id="dl-input"
           v-model:value="dl.input"
+          aria-label="视频链接"
           type="textarea"
-          :autosize="{ minRows: 2, maxRows: 5 }"
+          :autosize="{ minRows: 1, maxRows: 5 }"
           :disabled="dl.parsing"
-          placeholder="粘贴 bilibili 视频、合集或收藏夹链接…&#10;支持多行批量；Enter 解析，Shift+Enter 换行"
+          placeholder="粘贴视频链接或 BV 号，多行即批量"
           @keydown="onKeydown"
         />
         <NButton type="primary" class="parse-btn" :loading="dl.parsing" @click="resolve">
@@ -242,24 +241,12 @@ onMounted(async () => {
         </NButton>
       </div>
       <div v-if="!isTauri" class="sample-row">
-        <span class="sample-label">试试示例：</span>
+        <span class="sample-label">示例：</span>
         <NButton v-for="s in samples" :key="s.label" quaternary size="tiny" class="sample-btn" @click="fillSample(s.text)">
           {{ s.label }}
         </NButton>
       </div>
       <p v-if="dl.error" class="field-error" role="alert">{{ dl.error }}</p>
-    </div>
-
-    <!-- 空态提示（未解析时给可执行信息，不随机拉热门） -->
-    <div v-if="dl.mode === 'none' && !dl.parsing" class="card hint-card">
-      <p class="hint-title"><Icon name="info" :size="14" />支持的链接类型</p>
-      <ul class="hint-list">
-        <li>单视频：<code>https://www.bilibili.com/video/BV…</code>（含多 P）</li>
-        <li>合集 / 收藏夹 / 稍后再看列表 → 批量清单预览</li>
-        <li>多行链接 → 自动识别为批量</li>
-        <li>b23.tv 短链（解析前归一化）</li>
-      </ul>
-      <p class="hint-note">只列出接口真实返回的档位；8K / HDR / 杜比视界会提示兼容性。</p>
     </div>
 
     <!-- 单视频预览卡（resolve_preview 权威投影） -->
@@ -288,13 +275,13 @@ onMounted(async () => {
       </div>
 
       <NAlert v-if="dl.preview.is_drm" type="error" :bordered="false" class="drm-alert">
-        内容受 DRM 保护，首版不支持下载。
+        DRM 内容，不支持下载
       </NAlert>
       <NAlert v-else-if="dl.preview.quality_hint" type="warning" :bordered="false" class="drm-alert">
         {{ dl.preview.quality_hint }}
       </NAlert>
 
-      <div class="section-label">本次解析档位<span class="section-note">真实返回流 · 估算大小以探测为准</span></div>
+      <div class="section-label">解析档位</div>
       <div class="files-list">
         <div v-for="file in dl.preview.files" :key="file.role + file.qn" :class="['file-row', { 'file-row--video': file.role === 'video' }]">
           <NTag size="small" :bordered="false" :type="file.role === 'video' ? 'info' : 'default'">
@@ -306,7 +293,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="section-label">手选偏好<span class="section-note">仅本次入队生效 · 档位不可用自动回落并提示</span></div>
+      <div class="section-label">下载选项</div>
       <div class="pref-row">
         <div class="opt">
           <span class="field-label">画质</span>
@@ -328,7 +315,7 @@ onMounted(async () => {
           <span class="dir-icon"><Icon name="folder" :size="18" /></span>
           <div class="dir-text">
             <div class="field-label">保存到</div>
-            <div class="dir-path" :title="outDir">{{ outDir || "（默认输出目录）" }}</div>
+            <div class="dir-path" :title="outDir">{{ outDir || "默认目录" }}</div>
           </div>
           <div class="dir-actions">
             <NPopover v-if="!isTauri" trigger="click" placement="bottom-end" @update:show="(v: boolean) => setOverlay('dir', v)">
@@ -336,7 +323,7 @@ onMounted(async () => {
                 <NButton size="small" quaternary>更改</NButton>
               </template>
               <div class="dir-pop">
-                <p class="dir-pop-title">选择保存目录（演示预设）</p>
+                <p class="dir-pop-title">选择目录</p>
                 <NButton
                   v-for="d in presetDirs"
                   :key="d"
@@ -348,7 +335,6 @@ onMounted(async () => {
                 >
                   {{ d }}
                 </NButton>
-                <p class="dir-pop-note">桌面端使用系统目录对话框（pick_dir）。</p>
               </div>
             </NPopover>
             <NButton v-else size="small" quaternary @click="changeDir">更改</NButton>
@@ -356,14 +342,14 @@ onMounted(async () => {
           </div>
         </div>
         <div class="filename-row">
-          <span class="field-label">预计文件名</span>
-          <code class="filename-preview" title="后端 driver::naming 渲染；扩展名按容器自动选择（常见 mp4）">{{ namingFileName || "—" }}</code>
+          <span class="field-label">文件名</span>
+          <code class="filename-preview">{{ namingFileName || "—" }}</code>
         </div>
         <p v-if="namingError" class="field-error">{{ namingError }}</p>
         <div class="template-row">
           <span class="field-label">命名模板</span>
           <NInput v-model:value="session.nameTemplate" size="small" class="template-input" aria-label="命名模板" />
-          <span class="template-hint">变量：{title} {owner} {qn} {date} {bvid} {task_id}</span>
+          <span class="template-hint">{title} {owner} {qn} {date} {bvid} {task_id}</span>
         </div>
       </div>
 
@@ -371,7 +357,7 @@ onMounted(async () => {
         <span class="estimate tabular">预计 {{ dl.preview.estimated_text }} · {{ dl.preview.codec }} · 音轨 {{ dl.preview.audio_name }}</span>
         <NButton type="primary" :disabled="dl.preview.is_drm" :loading="dl.enqueueing" @click="tryEnqueue">
           <template #icon><Icon name="download" :size="15" /></template>
-          入队下载
+          开始下载
         </NButton>
       </div>
     </div>
@@ -382,8 +368,8 @@ onMounted(async () => {
         <div>
           <h2 class="preview-title">{{ dl.list.title ?? "批量清单" }}</h2>
           <p class="preview-sub tabular">
-            支持 {{ batchCounts.supported }} · 不支持 {{ batchCounts.unsupported }}
-            <template v-if="dl.list.total != null && dl.list.total > dl.list.items.length"> · 服务端共 {{ dl.list.total }} 项</template>
+            {{ batchCounts.supported }} 项可下<template v-if="batchCounts.unsupported > 0"> · {{ batchCounts.unsupported }} 项不支持</template>
+            <template v-if="dl.list.total != null && dl.list.total > dl.list.items.length"> · 共 {{ dl.list.total }} 项</template>
           </p>
         </div>
         <NTag size="small" type="info" :bordered="false">{{ dl.localList ? "多行链接" : "批量清单" }}</NTag>
@@ -412,8 +398,8 @@ onMounted(async () => {
       <!-- 全局偏好：v1 批量统一画质/编码/音质（逐行覆盖待后端支持） -->
       <div class="global-options">
         <div class="opt">
-          <span class="field-label">画质偏好（全局）</span>
-          <NSelect v-model:value="prefQnModel" size="small" :options="qnOptions" aria-label="画质偏好（全局）" @update:show="(v: boolean) => setOverlay('g-qn', v)" />
+          <span class="field-label">画质</span>
+          <NSelect v-model:value="prefQnModel" size="small" :options="qnOptions" aria-label="画质偏好" @update:show="(v: boolean) => setOverlay('g-qn', v)" />
         </div>
         <div class="opt">
           <span class="field-label">编码</span>
@@ -439,12 +425,12 @@ onMounted(async () => {
           <NInput v-model:value="session.nameTemplate" size="small" aria-label="命名模板" />
         </div>
         <div class="opt opt-switch">
-          <span class="field-label">按列表建子目录</span>
-          <NSwitch v-model:value="session.listSubdir" size="small" aria-label="按列表建子目录" />
+          <span class="field-label">列表子目录</span>
+          <NSwitch v-model:value="session.listSubdir" size="small" aria-label="列表子目录" />
         </div>
         <div class="opt opt-switch">
-          <span class="field-label">按 UP 主建子目录</span>
-          <NSwitch v-model:value="session.ownerSubdir" size="small" aria-label="按 UP 主建子目录" />
+          <span class="field-label">UP 主子目录</span>
+          <NSwitch v-model:value="session.ownerSubdir" size="small" aria-label="UP 主子目录" />
         </div>
         <div class="opt opt-switch">
           <span class="field-label">跳过已完成</span>
@@ -454,14 +440,14 @@ onMounted(async () => {
       <div class="batch-preview-rows">
         <p class="filename-row">
           <span class="field-label">命名预览</span>
-          <code class="filename-preview" title="以第一个勾选条目的元数据渲染；档位/标题以实际解析结果为准">{{ namingFileName || "—" }}</code>
+          <code class="filename-preview">{{ namingFileName || "—" }}</code>
         </p>
         <p v-if="namingError" class="field-error">{{ namingError }}</p>
-        <p class="filename-row"><span class="field-label">保存目录</span><code class="filename-preview">{{ outDir }}{{ session.listSubdir && dl.list.title ? "（+ 列表同名子目录）" : "" }}</code></p>
+        <p class="filename-row"><span class="field-label">保存目录</span><code class="filename-preview">{{ outDir }}{{ session.listSubdir && dl.list.title ? "（列表子目录）" : "" }}</code></p>
       </div>
 
       <div class="preview-footer">
-        <span class="estimate tabular">已选 {{ batchCounts.checked }} 项 · 大小以下载时探测为准</span>
+        <span class="estimate tabular">已选 {{ batchCounts.checked }} 项</span>
         <NButton type="primary" :disabled="batchCounts.checked === 0" :loading="dl.enqueueing" @click="batchConfirmShow = true">
           <template #icon><Icon name="download" :size="15" /></template>
           批量入队
@@ -473,11 +459,11 @@ onMounted(async () => {
     <ConfirmModal
       v-model:show="batchConfirmShow"
       overlay-key="batch-confirm"
-      title="确认批量入队"
+      title="批量下载"
       :body="batchConfirmBody"
       :hint="batchConfirmHint"
-      confirm-text="确认入队"
-      cancel-text="再想想"
+      confirm-text="开始下载"
+      cancel-text="取消"
       :danger="false"
       @confirm="enqueueBatch"
     />
@@ -488,8 +474,7 @@ onMounted(async () => {
       overlay-key="duplicate"
       title="重复下载"
       :body="dupBody"
-      hint="取消 = 跳过本次入队；继续 = 强制新增任务。"
-      confirm-text="继续下载"
+      confirm-text="仍要下载"
       cancel-text="跳过"
       :danger="false"
       @confirm="enqueueSingle(true)"
@@ -545,41 +530,6 @@ onMounted(async () => {
   color: var(--accent-ink);
 }
 
-.hint-card {
-  background: var(--layer-strong);
-}
-
-.hint-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-2);
-}
-
-.hint-list {
-  margin: 0;
-  padding-left: 20px;
-  font-size: 12px;
-  color: var(--ink-2);
-  display: grid;
-  gap: 4px;
-}
-
-.hint-list code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-2);
-}
-
-.hint-note {
-  margin: 10px 0 0;
-  font-size: 11px;
-  color: var(--ink-2);
-}
-
 .preview-head {
   display: flex;
   gap: 16px;
@@ -630,12 +580,6 @@ onMounted(async () => {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
-}
-
-.section-note {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--ink-2);
 }
 
 /* 真实返回流（视频高亮 accent 描边；音频次级）。 */
@@ -759,12 +703,6 @@ onMounted(async () => {
 
 .dir-option.active {
   color: var(--accent-ink);
-}
-
-.dir-pop-note {
-  margin: 6px 0 0;
-  font-size: 10.5px;
-  color: var(--ink-2);
 }
 
 .filename-row {

@@ -22,7 +22,7 @@ const ffmpegText = computed(() => {
   <footer class="statusbar">
     <span class="sb-item">
       <span class="sb-dot" aria-hidden="true"></span>
-      {{ isTauri ? "已连接后端 · 真 IPC" : "浏览器预览 · 夹具数据" }}
+      {{ isTauri ? "已连接" : "演示模式" }}
     </span>
     <span class="sb-sep" aria-hidden="true"></span>
     <span class="sb-item"><Icon name="user" :size="12" />{{ account.loggedIn ? account.uname : "未登录" }}</span>

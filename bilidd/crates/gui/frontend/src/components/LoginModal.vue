@@ -70,19 +70,19 @@ async function onImport(): Promise<void> {
 
 const hintText = computed(() => {
   switch (qr.state) {
-    case "loading": return "正在获取二维码…";
-    case "waiting-confirmation": return "扫描成功，请在手机上点击「确认登录」";
-    case "expired": return "二维码已过期，请点击刷新";
+    case "loading": return "获取二维码…";
+    case "waiting-confirmation": return "已扫码，待手机确认";
+    case "expired": return "二维码已过期";
     case "success": return "登录成功";
     case "error": return qr.error || "获取二维码失败";
-    default: return "请使用哔哩哔哩 App 扫码登录";
+    default: return "使用哔哩哔哩 App 扫码";
   }
 });
 
 const qrNote = computed(() =>
   isTauri
-    ? `二维码 ${qr.expiresInSeconds || 180} 秒有效 · 凭证仅保存在本地数据目录`
-    : "演示二维码 · 非真实凭证 · 30 秒后过期",
+    ? `${qr.expiresInSeconds || 180} 秒有效`
+    : "演示二维码",
 );
 
 // Naive NCard 头部 role="heading" 缺 aria-level（库缺陷）：进场后补，视觉零改动。
@@ -164,16 +164,16 @@ function onAfterEnter(): void {
             v-model:value="cookieText"
             type="textarea"
             :autosize="{ minRows: 4, maxRows: 8 }"
-            placeholder="粘贴包含 SESSDATA 的 Cookie 字符串（支持 JSON 或分号分隔格式）"
+            placeholder="粘贴含 SESSDATA 的 Cookie"
           />
-          <p class="cookie-note">凭证仅保存在本地数据目录（不上传）。</p>
+          <p class="cookie-note">凭证仅存本地。</p>
           <p v-if="cookieError" class="field-error" role="alert">{{ cookieError }}</p>
           <NButton type="primary" block :loading="cookieLoading" @click="onCookieLogin">登录</NButton>
         </div>
       </NTabPane>
       <NTabPane name="import" tab="导入凭证">
         <div class="cookie-wrap">
-          <label class="field-label" for="import-input">凭证包 JSON（与 CLI bilidd import 同构）</label>
+          <label class="field-label" for="import-input">凭证包 JSON</label>
           <NInput
             id="import-input"
             v-model:value="importText"
@@ -181,7 +181,7 @@ function onAfterEnter(): void {
             :autosize="{ minRows: 4, maxRows: 8 }"
             placeholder='{"cookies":{"SESSDATA":"…","bili_jct":"…"},"refresh_token":"…"}'
           />
-          <p class="cookie-note">cookies 为 .bilibili.com 域名键值；refresh_token 可选。</p>
+          <p class="cookie-note">refresh_token 可选。</p>
           <p v-if="importError" class="field-error" role="alert">{{ importError }}</p>
           <NButton type="primary" block :loading="importLoading" @click="onImport">导入</NButton>
         </div>

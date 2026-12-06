@@ -195,15 +195,13 @@ pub fn classify_list(input: &str) -> Result<ListTarget> {
     if host == "b23.tv" || host == "www.b23.tv" {
         return Err(Error::fatal(
             0,
-            format!("短链需先用短链展开再分类列表：{input}"),
+            "短链未展开".to_owned(),
         ));
     }
     if !BILI_HOSTS.contains(&host.as_str()) {
         return Err(Error::fatal(
             0,
-            format!(
-                "暂不支持的列表域名：{host}（仅支持 bilibili.com / space.bilibili.com）：{input}"
-            ),
+            format!("不支持的域名：{host}"),
         ));
     }
     let segments: Vec<&str> = url

@@ -133,14 +133,13 @@ function onConfirm(): void {
   pendingAction = null;
 }
 
-/** 全局控制确认：UI 明示「全部」（driver 单进程共享控制，scope 仅定位）。 */
-function askControl(action: "pause" | "resume" | "cancel", scope: ControlScope, triggerTitle?: string): void {
-  const via = triggerTitle ? `「${triggerTitle}」的按钮触发进程级控制：` : "";
+/** 全局控制确认：标题明示「全部」（driver 单进程共享控制，scope 仅定位）。 */
+function askControl(action: "pause" | "resume" | "cancel", scope: ControlScope): void {
   if (action === "pause") {
     ask(
       {
-        title: "暂停全部运行任务？",
-        body: `${via}将暂停全部正在下载/排队的任务（断点保留，可随时恢复）。`,
+        title: "暂停全部任务？",
+        body: "断点保留，可随时恢复。",
         confirmText: "暂停全部",
         danger: false,
       },
@@ -150,7 +149,7 @@ function askControl(action: "pause" | "resume" | "cancel", scope: ControlScope, 
     ask(
       {
         title: "恢复全部任务？",
-        body: `${via}将恢复全部已暂停的任务，按并发槽位继续下载。`,
+        body: "从断点继续。",
         confirmText: "恢复全部",
         danger: false,
       },
@@ -159,9 +158,8 @@ function askControl(action: "pause" | "resume" | "cancel", scope: ControlScope, 
   } else {
     ask(
       {
-        title: "取消全部运行任务？",
-        body: `${via}将取消全部进行中/排队/暂停的任务，已下载的部分会被删除。`,
-        hint: "取消不等于失败；暂停可保留断点。",
+        title: "取消全部任务？",
+        body: "半成品文件将被删除。",
         confirmText: "取消全部",
       },
       () => void controlAll("cancel", scope),
@@ -173,8 +171,7 @@ function askRemove(ids: string[]): void {
   ask(
     {
       title: `删除 ${ids.length} 条记录？`,
-      body: "将从任务列表移除所选记录（tasks_clean）。",
-      hint: "不会删除已下载的文件。",
+      body: "仅移除列表记录，不删除已下载文件。",
       confirmText: "删除",
     },
     () => {
@@ -190,13 +187,13 @@ function onAction(t: TaskRowModel, kind: RowAction): void {
   const scope: ControlScope = { scope: "task", value: t.task_id };
   switch (kind) {
     case "pause":
-      askControl("pause", scope, t.title);
+      askControl("pause", scope);
       break;
     case "resume":
-      askControl("resume", scope, t.title);
+      askControl("resume", scope);
       break;
     case "cancel":
-      askControl("cancel", scope, t.title);
+      askControl("cancel", scope);
       break;
     case "retry":
     case "redownload":
@@ -271,7 +268,7 @@ function sortIcon(key: SortKey): string {
             重置演示
           </NButton>
         </template>
-        恢复初始夹具数据（引擎重新开始推进）
+        重置演示数据
       </NTooltip>
     </header>
 
@@ -324,7 +321,7 @@ function sortIcon(key: SortKey): string {
         v-model:value="searchInput"
         size="small"
         clearable
-        placeholder="搜索标题 / UP / BV"
+        placeholder="搜索任务"
         class="tasks-search"
         aria-label="搜索任务"
       >
@@ -341,37 +338,22 @@ function sortIcon(key: SortKey): string {
       <Transition name="fade">
         <span v-if="frozen" class="freeze-pill">
           <Icon name="lock" :size="11" />
-          行序冻结中 · 数值继续刷新
+          行序冻结
         </span>
       </Transition>
       <span class="toolbar-spacer"></span>
-      <NTooltip trigger="hover">
-        <template #trigger>
-          <NButton size="tiny" secondary aria-label="暂停全部运行任务" @click="askControl('pause', { scope: 'all' })">
-            <template #icon><Icon name="pause" :size="12" /></template>
-            暂停全部
-          </NButton>
-        </template>
-        进程级控制：暂停全部正在下载/排队的任务（断点保留）
-      </NTooltip>
-      <NTooltip trigger="hover">
-        <template #trigger>
-          <NButton size="tiny" secondary aria-label="恢复全部任务" @click="askControl('resume', { scope: 'all' })">
-            <template #icon><Icon name="play" :size="12" /></template>
-            恢复全部
-          </NButton>
-        </template>
-        进程级控制：恢复全部已暂停的任务
-      </NTooltip>
-      <NTooltip trigger="hover">
-        <template #trigger>
-          <NButton size="tiny" secondary type="warning" aria-label="取消全部运行任务" @click="askControl('cancel', { scope: 'all' })">
-            <template #icon><Icon name="x" :size="12" /></template>
-            取消全部
-          </NButton>
-        </template>
-        进程级控制：取消全部运行任务（删除半成品）
-      </NTooltip>
+      <NButton size="tiny" secondary aria-label="暂停全部任务" @click="askControl('pause', { scope: 'all' })">
+        <template #icon><Icon name="pause" :size="12" /></template>
+        暂停全部
+      </NButton>
+      <NButton size="tiny" secondary aria-label="恢复全部任务" @click="askControl('resume', { scope: 'all' })">
+        <template #icon><Icon name="play" :size="12" /></template>
+        恢复全部
+      </NButton>
+      <NButton size="tiny" secondary type="warning" aria-label="取消全部任务" @click="askControl('cancel', { scope: 'all' })">
+        <template #icon><Icon name="x" :size="12" /></template>
+        取消全部
+      </NButton>
     </div>
 
     <!-- 多选批量操作条 -->
@@ -383,7 +365,6 @@ function sortIcon(key: SortKey): string {
           删除记录
         </NButton>
         <NButton size="tiny" quaternary @click="clearSelection">清除选择</NButton>
-        <span class="batch-hint">暂停/恢复/取消为进程级全局控制，请用工具条按钮</span>
       </div>
     </Transition>
 
@@ -453,7 +434,7 @@ function sortIcon(key: SortKey): string {
           />
         </tbody>
       </table>
-      <NEmpty v-else :description="filtering ? '没有匹配的任务' : completedTable ? '还没有已完成的任务' : '还没有下载任务'" class="tasks-empty">
+      <NEmpty v-else :description="filtering ? '无匹配任务' : completedTable ? '暂无已完成任务' : '暂无任务'" class="tasks-empty">
         <template #extra>
           <div class="empty-actions">
             <NButton v-if="filtering" size="small" @click="clearFilters">清除筛选</NButton>

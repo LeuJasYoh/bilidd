@@ -283,8 +283,8 @@ fn query_bvid(url: &Url) -> Option<String> {
         .and_then(|(_, v)| canonical_bvid(v.trim()))
 }
 
-fn unsupported(input: &str) -> Error {
-    Error::fatal(0, format!("无法识别的链接：{input}"))
+fn unsupported(_input: &str) -> Error {
+    Error::fatal(0, "无效的链接".to_owned())
 }
 
 #[cfg(test)]

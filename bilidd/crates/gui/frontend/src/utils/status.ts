@@ -44,14 +44,14 @@ export const QN_OPTIONS: { value: number; label: string }[] = [
 ];
 
 export const CODEC_OPTIONS = [
-  { value: "auto", label: "自动（AV1 > HEVC > AVC）" },
+  { value: "auto", label: "自动" },
   { value: "avc", label: "AVC (H.264)" },
   { value: "hevc", label: "HEVC (H.265)" },
   { value: "av1", label: "AV1" },
 ];
 
 export const AUDIO_OPTIONS = [
-  { value: "auto", label: "自动（Hi-Res > 杜比 > 最高）" },
+  { value: "auto", label: "自动" },
   { value: "hires", label: "Hi-Res 无损" },
   { value: "dolby", label: "杜比全景声" },
   { value: "highest", label: "常规最高" },

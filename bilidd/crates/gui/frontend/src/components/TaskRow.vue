@@ -57,14 +57,14 @@ interface ActionDef {
 /** 状态→操作按钮（控制类为全局语义，视图层确认时明示）。 */
 const actions = computed<ActionDef[]>(() => {
   const t = props.task;
-  const cancel: ActionDef = { kind: "cancel", icon: "x", label: "取消（全部运行任务）" };
+  const cancel: ActionDef = { kind: "cancel", icon: "x", label: "取消" };
   switch (t.status) {
     case "Downloading":
     case "Parsing":
     case "Queued":
-      return [{ kind: "pause", icon: "pause", label: "暂停（全部运行任务）" }, cancel];
+      return [{ kind: "pause", icon: "pause", label: "暂停" }, cancel];
     case "Paused":
-      return [{ kind: "resume", icon: "play", label: "恢复（全部任务）" }, cancel];
+      return [{ kind: "resume", icon: "play", label: "恢复" }, cancel];
     case "Failed":
       return [{ kind: "retry", icon: "retry", label: "重试" }, cancel];
     case "Merging":
@@ -76,7 +76,7 @@ const actions = computed<ActionDef[]>(() => {
           // 只有后端回填了交付路径（本次下载完成）才启用；重启后缓存清空。
           disabled: !t.path,
         },
-        { kind: "open-dir", icon: "folder", label: "打开输出目录" },
+        { kind: "open-dir", icon: "folder", label: "打开目录" },
         { kind: "redownload", icon: "retry", label: "重新下载" },
         { kind: "remove", icon: "trash", label: "删除记录" },
       ];
@@ -88,7 +88,7 @@ const actions = computed<ActionDef[]>(() => {
 const openFileTip = computed(() => {
   const t = props.task;
   if (!t.path) {
-    return "交付路径仅在本次下载完成后可用（重启清空），可用「打开输出目录」定位";
+    return "本次下载完成后可用";
   }
   return `打开文件：${t.path}`;
 });

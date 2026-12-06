@@ -43,20 +43,14 @@ pub fn control(
     let mut note = None;
     match &request.scope {
         ControlScope::All => {}
-        ControlScope::Task(task_id) => {
-            note = Some(format!(
-                "driver 的暂停/恢复/取消为进程级共享控制（作用于全部任务）；task_id={task_id} 仅用于前端定位"
-            ));
+        ControlScope::Task(_) => {
+            note = Some("作用于全部任务".to_owned());
         }
         ControlScope::Batch(batch_id) => {
             if !state.runtime.has_batch(batch_id) {
-                note = Some(format!(
-                    "批量 {batch_id} 不在本进程上下文中（可能已结束）；控制仍作用于全部在跑任务"
-                ));
+                note = Some("该批量已结束，控制作用于全部任务".to_owned());
             } else {
-                note = Some(
-                    "driver 的暂停/恢复/取消为进程级共享控制（作用于全部任务）；batch_id 仅用于前端定位".to_owned(),
-                );
+                note = Some("作用于全部任务".to_owned());
             }
         }
     }
@@ -119,6 +113,6 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(result.note.unwrap().contains("不在本进程"));
+        assert!(result.note.unwrap().contains("已结束"));
     }
 }

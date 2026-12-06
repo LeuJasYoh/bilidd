@@ -242,8 +242,8 @@ export async function controlAll(
   try {
     const result = await invoke<ControlResult>(action, { request: { scope } });
     const label =
-      action === "pause" ? "已暂停全部运行任务" :
-      action === "resume" ? "已恢复全部任务" : "已取消全部运行任务";
+      action === "pause" ? "已暂停全部" :
+      action === "resume" ? "已恢复全部" : "已取消全部";
     pushToast("info", label, result.note ?? undefined);
     scheduleRefresh();
     scheduleIdentityRefresh();
@@ -261,7 +261,7 @@ export async function cleanTasks(ids: string[]): Promise<void> {
       const detail = [...result.failed.map((f) => f.message), ...result.errors].join("；");
       pushToast("error", `已删除 ${result.removed} 条，${result.failed.length} 条失败`, detail);
     } else {
-      pushToast("info", `已删除 ${result.removed} 条记录`, "不会删除已下载的文件");
+      pushToast("info", `已删除 ${result.removed} 条记录`);
     }
     scheduleRefresh();
     scheduleIdentityRefresh();

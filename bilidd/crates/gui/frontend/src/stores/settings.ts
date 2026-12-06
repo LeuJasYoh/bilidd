@@ -58,7 +58,7 @@ export async function setConfig(key: ConfigKey, value: unknown, silent = false):
       pushToast(
         "info",
         value == null ? "已恢复默认" : "已保存",
-        isTauri ? "下次启动生效（输出目录随每次入队即时生效）" : "浏览器演示不落盘",
+        isTauri ? "下次启动生效" : undefined,
       );
     }
     return true;

@@ -58,7 +58,7 @@ export async function resolve(): Promise<void> {
   const text = dl.input.trim();
   dl.error = "";
   if (!text) {
-    dl.error = "请先粘贴链接";
+    dl.error = "请输入链接";
     return;
   }
   dl.parsing = true;
@@ -203,7 +203,7 @@ export async function enqueueSingle(force: boolean): Promise<"ok" | "duplicate" 
       request: { input: p.input, opts: buildOpts(false) },
     });
     pushToast("success", "已加入队列", `${started.title} · ${started.quality}`);
-    if (started.warning) pushToast("info", "手选档位回落", started.warning);
+    if (started.warning) pushToast("info", "档位回落", started.warning);
     dl.mode = "none";
     dl.preview = null;
     dl.input = "";

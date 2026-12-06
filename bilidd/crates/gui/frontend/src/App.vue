@@ -82,7 +82,7 @@ onMounted(async () => {
             v-model:value="searchInput"
             size="small"
             clearable
-            placeholder="搜索任务（标题 / UP / BV）"
+            placeholder="搜索任务"
             aria-label="全局搜索任务"
             @update:value="onTitleSearch"
             @keydown="onTitleSearchKey"

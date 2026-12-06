@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use contract::{
     Error, FileRole, FileSpec, MediaKind, ProgressSnapshot, ResolvedMedia, Result as CoreResult,
-    TaskIdentity, TaskStatus,
+    StreamPreference, TaskIdentity, TaskStatus,
 };
 use driver::{
     BatchCallback, BatchEvent, BatchEventKind, BatchItemRef, BatchItemReport, BatchOptions,
@@ -235,6 +235,17 @@ impl Backend for FixtureBackend {
 
     async fn resolve(&self, _input: &str) -> CoreResult<ResolvedMedia> {
         Ok(fixture_media())
+    }
+
+    async fn resolve_with(
+        &self,
+        _input: &str,
+        pref: StreamPreference,
+    ) -> CoreResult<ResolvedMedia> {
+        // 夹具没有真实档位表：把偏好落到身份上，让 GUI 手选在 --fixture 下可见。
+        let mut media = fixture_media();
+        apply_fixture_preference(&mut media, &pref);
+        Ok(media)
     }
 
     async fn resolve_list(&self, _input: &str) -> CoreResult<MediaList> {
@@ -557,6 +568,45 @@ fn fixture_batch_event(
         unsupported,
         paused: 0,
         cancelled: 0,
+    }
+}
+
+/// 夹具/脚本桩共用的「按偏好选档」：把 pref 落到解析结果的身份上。
+///
+/// 夹具没有真实档位表，只做可见回显：qn 超过夹具可用档（示例媒体最高 1080P=80）时
+/// 回落（模拟会员档不可用）；codec 只在夹具真有该编码档时生效（否则保持原选）；
+/// audio_id 直接覆盖。仅离线模式使用，不模拟真实选流算法。
+pub(crate) fn apply_fixture_preference(media: &mut ResolvedMedia, pref: &StreamPreference) {
+    let max_video_qn = media
+        .files
+        .iter()
+        .filter(|file| file.role == FileRole::Video)
+        .map(|file| file.qn)
+        .max();
+    if let Some(qn) = pref.qn {
+        let qn = max_video_qn.map_or(qn, |max| qn.min(max));
+        media.identity.qn = qn;
+        for file in &mut media.files {
+            if file.role == FileRole::Video {
+                file.qn = qn;
+            }
+        }
+    }
+    if let Some(codecid) = pref.codec_order.iter().copied().find(|codecid| {
+        media
+            .files
+            .iter()
+            .any(|file| file.role == FileRole::Video && file.codecid == *codecid)
+    }) {
+        media.identity.codecid = codecid;
+    }
+    if let Some(audio_id) = pref.audio_id {
+        media.identity.audio_id = audio_id;
+        for file in &mut media.files {
+            if file.role == FileRole::Audio {
+                file.qn = audio_id;
+            }
+        }
     }
 }
 
@@ -915,6 +965,37 @@ mod tests {
             backend.task_id_for(&media.identity),
             "fixture-task-BV1xx411c7mD-11"
         );
+    }
+
+    #[tokio::test]
+    async fn fixture_backend_resolve_with_applies_hand_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = FixtureBackend::new(dir.path());
+        // 1080P60（116）在夹具里回落到最高可用 1080P（80），模拟会员档不可用。
+        let media = backend
+            .resolve_with(
+                "BV1",
+                StreamPreference {
+                    qn: Some(116),
+                    codec_order: vec![12],
+                    audio_id: Some(30250),
+                    ..StreamPreference::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(media.identity.qn, 80);
+        // 夹具只有 AVC 一档：请求 HEVC 时保持原选（不造不存在的编码）。
+        assert_eq!(media.identity.codecid, 7);
+        assert_eq!(media.identity.audio_id, 30250);
+        // 默认偏好不改变夹具身份。
+        let media = backend
+            .resolve_with("BV1", StreamPreference::default())
+            .await
+            .unwrap();
+        assert_eq!(media.identity.qn, 80);
+        assert_eq!(media.identity.codecid, 7);
+        assert_eq!(media.identity.audio_id, 30280);
     }
 
     #[tokio::test]

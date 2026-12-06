@@ -235,11 +235,11 @@ pub struct ResolveListView {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DownloadOptions {
-    /// 目标画质 qn（driver 门面选流偏好在启动配置里，G3 仅校验/提示）。
+    /// 目标画质 qn（手选；本次解析覆盖选流偏好，不改启动配置）。
     pub qn: Option<u32>,
-    /// 视频编码偏好：auto / avc / hevc / av1。
+    /// 视频编码偏好：auto / avc / hevc / av1（手选；auto = 未手选）。
     pub codec: Option<String>,
-    /// 音频偏好：auto / hires / dolby / highest。
+    /// 音频偏好：auto / hires / dolby / highest（手选；auto = 未手选）。
     pub audio: Option<String>,
     /// 输出目录（None = 配置默认）。
     pub out_dir: Option<String>,
@@ -276,7 +276,7 @@ pub struct DownloadStarted {
     pub quality: String,
     /// 标题。
     pub title: String,
-    /// 警告（如 opts 档位与不可覆盖的全局偏好不一致）。
+    /// 警告（如手选档位/编码不可用、已回落可用档）。
     pub warning: Option<String>,
 }
 

@@ -3,14 +3,15 @@
 //! 命令语义（设计 §3）：命令 await 完解析后**立即入队返回**（task_id/batch_id），
 //! 真正下载在 tokio 任务里跑，进度经 EventBridge 推 progress/batch 事件；库变更推 tasks。
 //!
-//! 已知限制（driver 门面）：单次下载的 qn/codec/audio 不能覆盖选流偏好（偏好来自
-//! 启动时的 DriverConfig），G3 记录 opts 并在与本次解析结果不一致时回传 warning；
+//! 选流覆盖（G3c）：opts.qn/codec/audio 任一非默认 → 本次解析走 Backend::resolve_with
+//! （只覆盖本次，不改启动配置）；批量经 BatchOptions::with_preference 逐项生效。
+//! 手选档位/编码在服务端不可用时 driver 会回落，与本次解析结果不一致时回传 warning；
 //! 批量选项（并发/命名/分层/跳过已完成）与输出目录完整生效。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use contract::ResolvedMedia;
+use contract::{ResolvedMedia, StreamPreference};
 use driver::{
     render_final_stem, validate_name_template, BatchCallback, BatchOptions, NameContext,
     ProgressCallback, ProgressEvent,
@@ -36,7 +37,11 @@ pub async fn download_start(
         return Err(CommandError::fatal("请输入视频链接或 BV/av/ep/ss 号"));
     }
     let core = state.core()?;
-    let media = core.resolve(input).await?;
+    // 手选（qn/codec/audio 任一非默认）→ 本次解析覆盖选流偏好；否则沿用启动配置。
+    let media = match preference_override(&request.opts) {
+        Some(pref) => core.resolve_with(input, pref).await?,
+        None => core.resolve(input).await?,
+    };
     let task_id = core.task_id_for(&media.identity);
     let warning = preference_warning(&request.opts, &media);
     let out_dir = output_dir(&request.opts);
@@ -258,19 +263,52 @@ fn batch_options(opts: &DownloadOptions) -> CmdResult<BatchOptions> {
     {
         options = options.with_name_template(template.to_owned());
     }
+    // 手选画质/编码/音质：批量逐项解析走 resolve_with（不改启动配置）。
+    if let Some(pref) = preference_override(opts) {
+        options = options.with_preference(pref);
+    }
     options
         .validate()
         .map_err(|error| CommandError::fatal(format!("命名模板非法：{}", error.message)))?;
     Ok(options)
 }
 
-/// 单次下载的选流偏好提示（driver 门面暂不支持单次覆盖）。
+/// opts 手选 → 本次选流偏好（qn/codec/audio 任一非默认才返回 Some）。
+///
+/// 复用 config.rs 的编码/音频映射（与设置页同义）：codec → codec_order，
+/// audio → prefer_hires/prefer_dolby；"auto"/空白视为未手选。
+fn preference_override(opts: &DownloadOptions) -> Option<StreamPreference> {
+    let mut pref = StreamPreference::default();
+    let mut selected = false;
+    if let Some(qn) = opts.qn {
+        pref.qn = Some(qn);
+        selected = true;
+    }
+    if let Some(codec) = non_auto(opts.codec.as_deref()) {
+        pref.codec_order = crate::config::codec_order(&codec);
+        selected = true;
+    }
+    if let Some(audio) = non_auto(opts.audio.as_deref()) {
+        crate::config::apply_audio(&audio, &mut pref);
+        selected = true;
+    }
+    selected.then_some(pref)
+}
+
+/// 偏好字符串归一化：trim + 小写；"auto"/空白 → None（视为未手选）。
+fn non_auto(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|raw| !raw.is_empty() && !raw.eq_ignore_ascii_case("auto"))
+        .map(str::to_ascii_lowercase)
+}
+
+/// 手选偏好与实际解析结果不一致时的提示（档位/编码不可用会回落）。
 fn preference_warning(opts: &DownloadOptions, media: &ResolvedMedia) -> Option<String> {
     let mut notes = Vec::new();
     if let Some(qn) = opts.qn {
         if qn != media.identity.qn {
             notes.push(format!(
-                "请求 qn={qn}，本次实际解析 qn={}（单次选流覆盖暂未开放，偏好由启动配置决定）",
+                "请求 qn={qn}，本次实际解析 qn={}（该档位不可用，已回落可用档）",
                 media.identity.qn
             ));
         }
@@ -411,6 +449,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn download_start_hand_selection_uses_resolve_with() {
+        let (harness, backend) = harness();
+        *backend.media.lock().unwrap() = Some(sample_media());
+        *backend.download_path.lock().unwrap() = Some(PathBuf::from("D:/out/a.mp4"));
+        let started = download_start(
+            &harness.state,
+            DownloadStartRequest {
+                input: "BV1".into(),
+                opts: DownloadOptions {
+                    qn: Some(80),
+                    codec: Some("avc".into()),
+                    audio: Some("highest".into()),
+                    ..DownloadOptions::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+        // 有手选 → 走 resolve_with，不走原 resolve。
+        let calls = backend.calls.lock().unwrap().clone();
+        assert!(
+            calls.iter().any(|call| call == "resolve_with:BV1"),
+            "实际调用: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|call| call.starts_with("resolve:")),
+            "有手选不应走原 resolve: {calls:?}"
+        );
+        // 手选映射为 contract::StreamPreference 传入内核（qn/codec/audio 全映射）。
+        let recorded = backend.resolve_with_calls.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1);
+        let (input, pref) = &recorded[0];
+        assert_eq!(input, "BV1");
+        assert_eq!(pref.qn, Some(80));
+        assert_eq!(pref.codec_order, vec![7]);
+        assert!(!pref.prefer_hires);
+        assert!(!pref.prefer_dolby);
+        // 回传覆盖后的身份；手选档可用时不产生 warning。
+        assert_eq!(started.qn, 80);
+        assert_eq!(started.quality, "1080P");
+        assert!(started.warning.is_none());
+        harness.wait_for("finished", Duration::from_secs(5)).await;
+    }
+
+    #[tokio::test]
+    async fn download_start_without_hand_selection_uses_plain_resolve() {
+        let (harness, backend) = harness();
+        *backend.media.lock().unwrap() = Some(sample_media());
+        *backend.download_path.lock().unwrap() = Some(PathBuf::from("D:/out/a.mp4"));
+        let started = download_start(
+            &harness.state,
+            DownloadStartRequest {
+                input: "BV1".into(),
+                // codec/audio 显式 auto（含空白）也视为未手选。
+                opts: DownloadOptions {
+                    codec: Some("auto".into()),
+                    audio: Some(" Auto ".into()),
+                    ..DownloadOptions::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.qn, 80);
+        let calls = backend.calls.lock().unwrap().clone();
+        assert!(
+            calls.iter().any(|call| call == "resolve:BV1"),
+            "实际调用: {calls:?}"
+        );
+        assert!(backend.resolve_with_calls.lock().unwrap().is_empty());
+        harness.wait_for("finished", Duration::from_secs(5)).await;
+    }
+
+    #[tokio::test]
     async fn preference_mismatch_returns_warning() {
         let (harness, backend) = harness();
         *backend.media.lock().unwrap() = Some(sample_media());
@@ -429,6 +541,15 @@ mod tests {
         )
         .await
         .unwrap();
+        // 手选同样走 resolve_with；夹具最高 1080P，120/hevc/dolby 均不可用 → 回落 + warning。
+        let recorded = backend.resolve_with_calls.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1);
+        let pref = &recorded[0].1;
+        assert_eq!(pref.qn, Some(120));
+        assert_eq!(pref.codec_order, vec![12]);
+        assert!(pref.prefer_dolby);
+        assert!(!pref.prefer_hires);
+        assert_eq!(started.qn, 80, "不可用档位应回落");
         let warning = started.warning.unwrap();
         assert!(warning.contains("qn=120"), "实际: {warning}");
         assert!(warning.contains("hevc"));
@@ -474,6 +595,9 @@ mod tests {
             list_subdir: Some(false),
             owner_subdir: Some(true),
             name_template: Some("{title}".into()),
+            qn: Some(116),
+            codec: Some("av1".into()),
+            audio: Some("dolby".into()),
             ..DownloadOptions::default()
         })
         .unwrap();
@@ -482,11 +606,53 @@ mod tests {
         assert!(!options.list_subdir);
         assert!(options.owner_subdir);
         assert_eq!(options.name_template, "{title}");
+        // 批量手选 → with_preference（逐项解析经 resolve_with 生效）。
+        let pref = options.pref.expect("手选应写入 with_preference");
+        assert_eq!(pref.qn, Some(116));
+        assert_eq!(pref.codec_order, vec![13]);
+        assert!(!pref.prefer_hires);
+        assert!(pref.prefer_dolby);
+        // 无手选不写偏好（沿用启动配置）。
+        assert!(batch_options(&DownloadOptions::default())
+            .unwrap()
+            .pref
+            .is_none());
         assert!(batch_options(&DownloadOptions {
             name_template: Some("{bogus}".into()),
             ..DownloadOptions::default()
         })
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn download_many_start_forwards_hand_selection_preference() {
+        let (harness, backend) = harness();
+        *backend.list.lock().unwrap() = Some(sample_media_list());
+        *backend.batch_report.lock().unwrap() = Some(sample_batch_report());
+        let started = download_many_start(
+            &harness.state,
+            DownloadManyStartRequest {
+                list_url: Some("https://example.invalid/fav".into()),
+                list: None,
+                opts: DownloadOptions {
+                    qn: Some(116),
+                    codec: Some("hevc".into()),
+                    ..DownloadOptions::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.total, 3);
+        harness
+            .wait_for("batch-finished", Duration::from_secs(5))
+            .await;
+        // 批量命令把偏好装进 BatchOptions.pref，内核 download_many 逐项生效。
+        let seen = backend.batch_options_seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        let pref = seen[0].pref.as_ref().expect("批量手选应写 with_preference");
+        assert_eq!(pref.qn, Some(116));
+        assert_eq!(pref.codec_order, vec![12]);
     }
 
     #[tokio::test]

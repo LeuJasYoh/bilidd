@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use contract::{ResolvedMedia, Result, TaskIdentity};
+use contract::{ResolvedMedia, Result, StreamPreference, TaskIdentity};
 use driver::{
     BatchCallback, BatchOptions, BatchReport, Driver, LoginState, MediaList, ProgressCallback,
     QrLoginFlow, QrPollOutcome, RefreshOutcome, StoredTask,
@@ -40,6 +40,11 @@ pub trait Backend: Send + Sync {
     // ---------- 解析 ----------
     /// 完整解析（含真实档位/文件规格）。
     async fn resolve(&self, input: &str) -> Result<ResolvedMedia>;
+    /// 按**本次传入**的选流偏好解析（GUI 下载页手选画质/编码/音质的落点）。
+    ///
+    /// 只覆盖本次解析的选流偏好，不改动 Driver 构造时的配置；不手选时命令层
+    /// 仍走 [`Backend::resolve`]。
+    async fn resolve_with(&self, input: &str, pref: StreamPreference) -> Result<ResolvedMedia>;
     /// 列表解析（收藏夹/合集/系列/空间/稍后再看/合集列表）。
     async fn resolve_list(&self, input: &str) -> Result<MediaList>;
 
@@ -145,6 +150,10 @@ impl Backend for DriverBackend {
 
     async fn resolve(&self, input: &str) -> Result<ResolvedMedia> {
         self.driver.resolve(input).await
+    }
+
+    async fn resolve_with(&self, input: &str, pref: StreamPreference) -> Result<ResolvedMedia> {
+        self.driver.resolve_with(input, pref).await
     }
 
     async fn resolve_list(&self, input: &str) -> Result<MediaList> {

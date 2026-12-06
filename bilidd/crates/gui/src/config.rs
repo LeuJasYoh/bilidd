@@ -218,8 +218,8 @@ fn parse_proxy_mode(raw: &str) -> ProxyMode {
     }
 }
 
-/// 编码偏好 → codecid 优先序（与 CLI 同义）。
-fn codec_order(codec: &str) -> Vec<u32> {
+/// 编码偏好 → codecid 优先序（与 CLI 同义；下载命令手选复用）。
+pub(crate) fn codec_order(codec: &str) -> Vec<u32> {
     match codec {
         "avc" => vec![7],
         "hevc" => vec![12],
@@ -228,8 +228,8 @@ fn codec_order(codec: &str) -> Vec<u32> {
     }
 }
 
-/// 音频偏好 → StreamPreference（与 CLI 同义）。
-fn apply_audio(audio: &str, pref: &mut StreamPreference) {
+/// 音频偏好 → StreamPreference（与 CLI 同义；下载命令手选复用）。
+pub(crate) fn apply_audio(audio: &str, pref: &mut StreamPreference) {
     match audio {
         "hires" => {
             pref.prefer_hires = true;

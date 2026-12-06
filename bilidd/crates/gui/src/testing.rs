@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use contract::{
-    Error, FileRole, FileSpec, MediaKind, ProgressSnapshot, ResolvedMedia, Result, TaskIdentity,
-    TaskStatus,
+    Error, FileRole, FileSpec, MediaKind, ProgressSnapshot, ResolvedMedia, Result,
+    StreamPreference, TaskIdentity, TaskStatus,
 };
 use driver::{
     BatchCallback, BatchEvent, BatchEventKind, BatchItemRef, BatchItemReport, BatchOptions,
@@ -62,11 +62,27 @@ pub struct ScriptedBackend {
     pub store_errors: Mutex<Vec<Error>>,
     /// 调用记录（诊断/断言）。
     pub calls: Mutex<Vec<String>>,
+    /// resolve_with 调用记录（input + 本次传入的偏好）。
+    pub resolve_with_calls: Mutex<Vec<(String, StreamPreference)>>,
+    /// download_many 收到的批量选项（批量手选偏好透传断言）。
+    pub batch_options_seen: Mutex<Vec<BatchOptions>>,
 }
 
 impl ScriptedBackend {
     fn record(&self, call: impl Into<String>) {
         self.calls.lock().expect("调用记录锁").push(call.into());
+    }
+
+    /// 读取脚本化媒体（不记录调用；resolve / resolve_with 共用）。
+    fn scripted_media(&self) -> Result<ResolvedMedia> {
+        if let Some(error) = self.resolve_error.lock().expect("resolve 错误锁").clone() {
+            return Err(error);
+        }
+        self.media
+            .lock()
+            .expect("媒体锁")
+            .clone()
+            .ok_or_else(|| Error::fatal(0, "脚本桩未配置媒体"))
     }
 }
 
@@ -114,14 +130,19 @@ impl Backend for ScriptedBackend {
 
     async fn resolve(&self, input: &str) -> Result<ResolvedMedia> {
         self.record(format!("resolve:{input}"));
-        if let Some(error) = self.resolve_error.lock().expect("resolve 错误锁").clone() {
-            return Err(error);
-        }
-        self.media
+        self.scripted_media()
+    }
+
+    async fn resolve_with(&self, input: &str, pref: StreamPreference) -> Result<ResolvedMedia> {
+        self.record(format!("resolve_with:{input}"));
+        self.resolve_with_calls
             .lock()
-            .expect("媒体锁")
-            .clone()
-            .ok_or_else(|| Error::fatal(0, "脚本桩未配置媒体"))
+            .expect("resolve_with 记录锁")
+            .push((input.to_owned(), pref.clone()));
+        // 脚本桩按偏好选档：与夹具同源的可见回显（记录原始偏好供断言）。
+        let mut media = self.scripted_media()?;
+        crate::fixture::apply_fixture_preference(&mut media, &pref);
+        Ok(media)
     }
 
     async fn resolve_list(&self, input: &str) -> Result<MediaList> {
@@ -173,10 +194,14 @@ impl Backend for ScriptedBackend {
         &self,
         list: &MediaList,
         out_dir: Option<PathBuf>,
-        _options: BatchOptions,
+        options: BatchOptions,
         on_event: Option<BatchCallback>,
     ) -> Result<BatchReport> {
         self.record(format!("download_many:{}:{out_dir:?}", list.items.len()));
+        self.batch_options_seen
+            .lock()
+            .expect("批量选项记录锁")
+            .push(options);
         if let Some(callback) = &on_event {
             for event in self.batch_events.lock().expect("批量事件锁").iter() {
                 callback(event);

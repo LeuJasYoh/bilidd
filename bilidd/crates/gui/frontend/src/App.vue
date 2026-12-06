@@ -1,47 +1,24 @@
 <script setup lang="ts">
-// G1 根组件占位：自绘标题栏 + 四屏导航骨架 + 状态栏。
-// 已接入 Vue 3 + Naive UI（NConfigProvider/NButton 冒烟）；主题定制 themeOverrides
-// 注入设计令牌是 G4 的事（令牌见 src/styles/tokens.css，由 gen-theme 生成）。
-// G4 换成 vue-router（+ keep-alive 页面常驻只切显隐）与 Pinia 状态；业务数据来自 Tauri IPC。
-import { computed, onMounted, ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import { NButton, NConfigProvider } from "naive-ui";
+// bilidd GUI shell（静态 demo）：自绘标题栏 48px + 图标轨导航 + 页面常驻（v-show 切显隐）+ 状态栏。
+// NConfigProvider 消费 naive-theme.ts（令牌注入，浅深两套）；主题/动画三态见 stores/theme.ts。
+// 匿名可用：未登录也能看下载/任务页（夹具数据）；登录走模态（账号胶囊触发）。
+// 浏览器预览（无 Tauri）全走 mock；isTauri 时 demo 也先不接真 IPC（G4 接入）。
+import { onMounted } from "vue";
+import { darkTheme, dateZhCN, NConfigProvider, NInput, zhCN } from "naive-ui";
+import Icon from "./components/Icon.vue";
+import LoginModal from "./components/LoginModal.vue";
+import NavRail from "./components/NavRail.vue";
+import StatusBar from "./components/StatusBar.vue";
+import Toaster from "./components/Toaster.vue";
+import { darkOverrides, lightOverrides } from "./naive-theme";
+import { effectiveDark } from "./stores/theme";
+import { searchInput, startEngine } from "./stores/tasks";
+import { currentView, navigate } from "./stores/ui";
+import DownloadView from "./views/DownloadView.vue";
+import SettingsView from "./views/SettingsView.vue";
+import TasksView from "./views/TasksView.vue";
 
-type ViewId = "download" | "tasks" | "login" | "settings";
-
-interface ViewDef {
-  id: ViewId;
-  label: string;
-  hint: string;
-}
-
-// 导航顺序与 Rust ui-logic::views::View::ALL 对齐（下载/任务/登录/设置）。
-const views: readonly ViewDef[] = [
-  { id: "download", label: "下载", hint: "链接输入 → 解析预览 → 入队（G4 实现）" },
-  { id: "tasks", label: "任务", hint: "任务表 / 进度 / 控制 / 批量聚合（G4 实现）" },
-  { id: "login", label: "登录", hint: "二维码 / Cookie 兜底（G4 实现）" },
-  { id: "settings", label: "设置", hint: "输出目录 / 限速 / 代理 / 主题与动画（G4 实现）" },
-];
-
-// 浏览器直接预览（pnpm dev 不开窗口）时没有 Tauri IPC，降级为提示文案。
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-const current = ref<ViewId>("download");
-const backend = ref<string>("IPC 检测中…");
-
-const activeView = computed<ViewDef>(() => views.find((view) => view.id === current.value) ?? views[0]);
-
-async function refreshBackend(): Promise<void> {
-  if (!isTauri) {
-    backend.value = "浏览器预览：无 Tauri IPC";
-    return;
-  }
-  try {
-    backend.value = `IPC 就绪 · ${await invoke<string>("ping")}`;
-  } catch (error) {
-    backend.value = `IPC 失败：${String(error)}`;
-  }
-}
 
 async function windowAction(action: "minimize" | "toggleMaximize" | "close"): Promise<void> {
   if (!isTauri) return;
@@ -56,16 +33,57 @@ async function windowAction(action: "minimize" | "toggleMaximize" | "close"): Pr
   }
 }
 
-onMounted(refreshBackend);
+/** 双击标题栏拖动区最大化（D4）；按钮/输入区不触发。 */
+function onTitleDblClick(e: MouseEvent): void {
+  const target = e.target as HTMLElement;
+  if (target.closest("button, .n-input, .titlebar-caption")) return;
+  void windowAction("toggleMaximize");
+}
+
+/** 标题栏全局搜索：输入即跳任务页（共用防抖搜索状态）。 */
+function onTitleSearch(v: string): void {
+  if (v && currentView.value !== "tasks") navigate("tasks");
+}
+
+/** 标题栏搜索 Enter：IME 安全（isComposing || keyCode===229）。 */
+function onTitleSearchKey(e: KeyboardEvent): void {
+  if (e.key !== "Enter") return;
+  if (e.isComposing || e.keyCode === 229) return;
+  navigate("tasks");
+}
+
+onMounted(startEngine);
 </script>
 
 <template>
-  <NConfigProvider>
+  <NConfigProvider
+    :theme="effectiveDark ? darkTheme : undefined"
+    :theme-overrides="effectiveDark ? darkOverrides : lightOverrides"
+    :locale="zhCN"
+    :date-locale="dateZhCN"
+  >
     <div class="app-shell">
-      <header class="titlebar" data-tauri-drag-region>
-        <span class="titlebar__brand" data-tauri-drag-region>bilidd</span>
-        <span class="titlebar__spacer" data-tauri-drag-region />
-        <div class="titlebar__caption">
+      <header class="titlebar" data-tauri-drag-region @dblclick="onTitleDblClick">
+        <div class="titlebar-brand" data-tauri-drag-region>
+          <span class="brand-icon"><Icon name="tv" :size="18" /></span>
+          <span class="brand-name" data-tauri-drag-region>bilidd</span>
+          <span class="brand-tag">demo</span>
+        </div>
+        <div class="titlebar-search">
+          <NInput
+            v-model:value="searchInput"
+            size="small"
+            clearable
+            placeholder="搜索任务（标题 / UP / BV）"
+            aria-label="全局搜索任务"
+            @update:value="onTitleSearch"
+            @keydown="onTitleSearchKey"
+          >
+            <template #prefix><Icon name="search" :size="13" /></template>
+          </NInput>
+        </div>
+        <span class="titlebar-spacer" data-tauri-drag-region />
+        <div class="titlebar-caption">
           <button type="button" class="caption-btn" aria-label="最小化" title="最小化" @click="windowAction('minimize')">
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" stroke="currentColor" stroke-width="1" /></svg>
           </button>
@@ -79,37 +97,19 @@ onMounted(refreshBackend);
       </header>
 
       <div class="workspace">
-        <nav class="sidebar" aria-label="主导航">
-          <ul class="nav-list">
-            <li v-for="view in views" :key="view.id">
-              <a
-                class="nav-link"
-                :href="'#' + view.id"
-                :aria-current="view.id === current ? 'page' : undefined"
-                @click.prevent="current = view.id"
-              >
-                {{ view.label }}
-              </a>
-            </li>
-          </ul>
-        </nav>
-
+        <NavRail />
         <main class="content">
-          <section class="page" :data-view="activeView.id">
-            <p class="page__badge">G1 脚手架</p>
-            <h1 class="page__title">{{ activeView.label }}</h1>
-            <p class="page__hint">{{ activeView.hint }}</p>
-            <p class="page__demo">
-              <NButton size="small" type="primary" secondary @click="refreshBackend">重新 ping 后端</NButton>
-            </p>
-          </section>
+          <!-- 页面常驻：v-show 只切显隐不重建（BiliDesk 实测 11ms vs 176ms）。 -->
+          <DownloadView v-show="currentView === 'download'" />
+          <TasksView v-show="currentView === 'tasks'" />
+          <SettingsView v-show="currentView === 'settings'" />
         </main>
       </div>
 
-      <footer class="statusbar">
-        <span class="statusbar__item">{{ backend }}</span>
-        <span class="statusbar__item">bilidd GUI 脚手架 · Vue 3 + Naive UI · 令牌管线已接入</span>
-      </footer>
+      <StatusBar />
     </div>
+
+    <LoginModal />
+    <Toaster />
   </NConfigProvider>
 </template>

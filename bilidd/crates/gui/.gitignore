@@ -1,2 +1,4 @@
 # tauri-build 生成的权限 schema（构建期产物）
 /gen/schemas/
+# demo 截图（可再生演示产物）
+/frontend/demo-shots/

@@ -1,129 +1,214 @@
-//! bilidd Tauri 2 后端骨架（G1）。
+//! # bilidd GUI 后端（G3：Tauri commands + 事件桥接 + ui-logic 投影）
 //!
-//! 布局（设计 §1）：`crates/gui` 即 Tauri 的 `src-tauri`（tauri.conf.json/build.rs/src/），
-//! 前端在 `frontend/`，设计令牌在 `resources/`。
+//! 布局（设计 §1）：crates/gui 即 Tauri 的 src-tauri（tauri.conf.json/build.rs/src/），
+//! 前端在 frontend/，设计令牌在 resources/。
 //!
-//! G1 范围：窗口可跑通 + `--data-dir`/`BILIDD_DATA_DIR` 测试隔离骨架 + 一个 `ping` 命令。
-//! G3 在此接 driver 门面命令与事件桥接、test bridge、夹具事件泵。
+//! 分层（依赖方向 frontend → IPC → gui → driver/ui-logic）：
+//! - commands.rs：tauri 命令（只解包 → services → 返回；错误 {kind,code,message}）；
+//! - services/：命令业务逻辑（只依赖 &AppState，离线可测）；
+//! - backend.rs：内核接缝（生产 = Driver，测试 = 脚本桩，夹具 = FixtureBackend）；
+//! - events.rs：driver 事件 + ui-logic 投影 → Tauri 全局事件 progress/batch/tasks/login；
+//! - mapping.rs：StoredTask → TaskSeed（D1 映射在本层）+ 各类视图映射；
+//! - state.rs：AppState（Backend/事件出口/配置/运行时上下文）；
+//! - fixture.rs：--fixture 离线夹具内核 + 事件泵（R10/G5）；
+//! - test_bridge.rs：test-bridge feature 的后端测试桥（R10/G5）。
 //!
-//! 测试隔离（D3/R10）：identifier 编译期固定，隔离靠启动参数覆盖数据根——
-//! 优先级：`--data-dir <path>` > `--data-dir=<path>` > `BILIDD_DATA_DIR` > 平台默认目录。
+//! ## 测试隔离（D3/R10）
+//!
+//! identifier 编译期固定（com.bilidd.gui），隔离靠启动参数覆盖数据根：
+//! --data-dir <path> > --data-dir=<path> > BILIDD_DATA_DIR > 平台默认。
+//! --fixture 用离线夹具内核（不登录、不发真实请求）；--test 配合 test-bridge
+//! feature 打开后端测试桥。业务动作仍走真实 command/状态机，bridge 只驱动状态+读取。
 
-use std::path::PathBuf;
+pub mod args;
+pub mod backend;
+pub mod commands;
+pub mod config;
+pub mod dto;
+pub mod error;
+pub mod events;
+pub mod fixture;
+pub mod mapping;
+pub mod qr;
+pub mod services;
+pub mod state;
 
-/// 数据根环境变量（与 CLI 参数等价，便于测试/便携部署）。
-pub const DATA_DIR_ENV: &str = "BILIDD_DATA_DIR";
-/// 数据根命令行开关。
-pub const DATA_DIR_FLAG: &str = "--data-dir";
+#[cfg(feature = "test-bridge")]
+pub mod test_bridge;
+#[cfg(test)]
+mod testing;
 
-/// 应用数据根：config/任务库/日志都挂在这里（G3 用它初始化 store/config）。
-#[derive(Debug, Clone)]
-pub struct DataRoot(pub PathBuf);
+use std::sync::Arc;
 
-impl DataRoot {
-    /// 解析优先级：命令行 > 环境变量 > 平台默认（纯函数，便于离线单测）。
-    pub fn resolve(args: &[String], env: Option<&str>) -> PathBuf {
-        parse_data_dir_flag(args)
-            .or_else(|| env.filter(|v| !v.trim().is_empty()).map(PathBuf::from))
-            .unwrap_or_else(default_data_root)
-    }
-}
+use tauri::Manager;
 
-/// 解析 `--data-dir <path>` 或 `--data-dir=<path>`（无值视为未提供）。
-fn parse_data_dir_flag(args: &[String]) -> Option<PathBuf> {
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if let Some(value) = arg.strip_prefix("--data-dir=") {
-            if !value.trim().is_empty() {
-                return Some(PathBuf::from(value));
-            }
-        } else if arg == DATA_DIR_FLAG {
-            if let Some(value) = iter.next() {
-                if !value.trim().is_empty() {
-                    return Some(PathBuf::from(value));
-                }
-            }
-        }
-    }
-    None
-}
+use crate::backend::{Backend, DriverBackend};
+use crate::config::ConfigService;
+use crate::events::{EventSink, TauriSink};
+use crate::fixture::{spawn_pump, FixtureBackend};
+use crate::state::{AppState, ModeFlags, Runtime};
 
-/// 平台默认数据根（不依赖 tauri 的路径 API，Builder 之前也能用）。
-fn default_data_root() -> PathBuf {
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local).join("bilidd");
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".local/share/bilidd");
-    }
-    PathBuf::from(".bilidd")
-}
-
-/// `ping`：G1 的唯一命令，用于确认前端 ↔ 后端 IPC 通路。
-#[tauri::command]
-fn ping() -> String {
-    format!("pong ({})", env!("CARGO_PKG_VERSION"))
-}
+pub use args::{DataRoot, LaunchOptions, DATA_DIR_ENV, DATA_DIR_FLAG, FIXTURE_FLAG, TEST_FLAG};
+pub use error::{CmdResult, CommandError};
 
 /// 启动 Tauri 应用（main.rs 薄壳调用）。
 pub fn run() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let env = std::env::var(DATA_DIR_ENV).ok();
-    let data_root = DataRoot::resolve(&args, env.as_deref());
+    let launch = LaunchOptions::resolve(&raw_args, env.as_deref());
 
-    tauri::Builder::default()
-        // 数据根先落成 state，G3 的命令/事件桥接直接取用。
-        .manage(DataRoot(data_root.clone()))
-        .invoke_handler(tauri::generate_handler![ping])
-        .setup(move |_app| {
-            // G1：只确保目录存在并打日志；G3 在此初始化 store/config/凭证。
-            if let Err(error) = std::fs::create_dir_all(&data_root) {
-                eprintln!("[gui] 无法创建数据根 {}: {error}", data_root.display());
-            } else {
-                eprintln!("[gui] 数据根: {}", data_root.display());
-            }
-            Ok(())
+    #[cfg(not(feature = "test-bridge"))]
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        // 数据根先落成 state（setup 里再构造完整 AppState）。
+        .manage(DataRoot(launch.data_root.clone()))
+        .setup({
+            let launch = launch.clone();
+            move |app| setup(app, launch.clone())
         })
-        .run(tauri::generate_context!())
-        .expect("启动 bilidd GUI 失败");
+        .invoke_handler(tauri::generate_handler![
+            commands::ping,
+            commands::login_status,
+            commands::login_qr_start,
+            commands::login_qr_poll,
+            commands::login_cookie,
+            commands::refresh,
+            commands::import_credentials,
+            commands::resolve_preview,
+            commands::resolve_list,
+            commands::download_start,
+            commands::download_many_start,
+            commands::pause,
+            commands::resume,
+            commands::cancel,
+            commands::tasks_list,
+            commands::tasks_clean,
+            commands::tasks_retry,
+            commands::config_show,
+            commands::config_set,
+            commands::config_path,
+            commands::open_path,
+            commands::pick_dir,
+        ]);
+
+    #[cfg(feature = "test-bridge")]
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(DataRoot(launch.data_root.clone()))
+        .setup({
+            let launch = launch.clone();
+            move |app| setup(app, launch.clone())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::ping,
+            commands::login_status,
+            commands::login_qr_start,
+            commands::login_qr_poll,
+            commands::login_cookie,
+            commands::refresh,
+            commands::import_credentials,
+            commands::resolve_preview,
+            commands::resolve_list,
+            commands::download_start,
+            commands::download_many_start,
+            commands::pause,
+            commands::resume,
+            commands::cancel,
+            commands::tasks_list,
+            commands::tasks_clean,
+            commands::tasks_retry,
+            commands::config_show,
+            commands::config_set,
+            commands::config_path,
+            commands::open_path,
+            commands::pick_dir,
+            test_bridge::test_page,
+            test_bridge::test_theme,
+            test_bridge::test_motion,
+            test_bridge::test_data,
+            test_bridge::test_pref,
+            test_bridge::test_inspect,
+            test_bridge::test_settle,
+        ]);
+
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("构建 bilidd GUI 失败");
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                state.shutdown();
+            }
+        }
+    });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// setup：建数据根/配置/内核/事件出口/AppState；夹具模式启动事件泵。
+///
+/// G5 hook（暂留接口语义，不改窗口配置）：
+/// - WebView2 data_directory 隔离与测试窗口 visible:false 在 tauri.conf/G5 处理；
+/// - 单实例锁当前未启用（无 single-instance 插件），G5 按需加。
+fn setup(app: &mut tauri::App, launch: LaunchOptions) -> Result<(), Box<dyn std::error::Error>> {
+    let data_root = launch.data_root.clone();
+    std::fs::create_dir_all(&data_root)?;
+    eprintln!(
+        "[gui] 数据根: {}（夹具模式: {}，测试模式: {}）",
+        data_root.display(),
+        launch.fixture,
+        launch.test
+    );
 
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
+    let config = Arc::new(ConfigService::open(&data_root)?);
+    for warning in config.warnings() {
+        eprintln!("[gui] 配置警告: {warning}");
     }
 
-    #[test]
-    fn flag_with_separate_value_wins_over_env() {
-        let root = DataRoot::resolve(
-            &args(&["--data-dir", "D:\\tmp\\bilidd-test", "--other"]),
-            Some("E:\\env-root"),
-        );
-        assert_eq!(root, PathBuf::from("D:\\tmp\\bilidd-test"));
+    let modes = ModeFlags {
+        fixture: launch.fixture,
+        test: launch.test,
+    };
+    let runtime = Arc::new(Runtime::new(modes));
+    let events: Arc<dyn EventSink> = Arc::new(TauriSink::new(app.handle().clone()));
+
+    let (core, startup_error): (Option<Arc<dyn Backend>>, Option<String>) = if launch.fixture {
+        eprintln!("[gui] 夹具模式：不登录、不发真实请求（事件泵驱动界面）");
+        (
+            Some(Arc::new(FixtureBackend::new(data_root.clone())) as Arc<dyn Backend>),
+            None,
+        )
+    } else {
+        match driver::Driver::new(config.driver_config()) {
+            Ok(driver) => (
+                Some(Arc::new(DriverBackend::new(driver)) as Arc<dyn Backend>),
+                None,
+            ),
+            Err(error) => {
+                // 内核初始化失败不 panic：界面可跑，命令返回带原因的错误。
+                let message = format!("内核初始化失败：{}", error.message);
+                (None, Some(message))
+            }
+        }
+    };
+    if let Some(error) = &startup_error {
+        eprintln!("[gui] {error}");
     }
 
-    #[test]
-    fn flag_with_equals_value_is_accepted() {
-        let root = DataRoot::resolve(&args(&["--data-dir=D:\\tmp\\bt"]), None);
-        assert_eq!(root, PathBuf::from("D:\\tmp\\bt"));
-    }
+    let state = AppState::new(
+        data_root,
+        core,
+        startup_error,
+        events,
+        config,
+        runtime,
+        modes,
+    );
+    let bridge = state.bridge();
+    app.manage(state);
 
-    #[test]
-    fn env_is_used_when_flag_absent() {
-        let root = DataRoot::resolve(&args(&[]), Some("E:\\env-root"));
-        assert_eq!(root, PathBuf::from("E:\\env-root"));
+    if launch.fixture {
+        spawn_pump(bridge, 800);
     }
-
-    #[test]
-    fn blank_values_fall_back_to_default() {
-        let fallback = DataRoot::resolve(&args(&[]), None);
-        assert_eq!(
-            DataRoot::resolve(&args(&["--data-dir", "  "]), Some("  ")),
-            fallback
-        );
-        assert_eq!(DataRoot::resolve(&args(&["--data-dir"]), None), fallback);
-    }
+    Ok(())
 }

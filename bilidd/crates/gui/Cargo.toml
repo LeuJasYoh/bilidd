@@ -19,14 +19,28 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # Tauri 2 桌面运行时（默认启用 wry，Windows 走 WebView2）。
 tauri = { version = "2", features = [] }
+# 原生「打开路径/目录」与「选择目录」对话框（G3 杂项命令；Rust 侧调用，前端不引插件 JS）。
+tauri-plugin-opener = "2.7"
+tauri-plugin-dialog = "2.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# 异步运行时：G3 的命令/事件桥接用。
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# 异步运行时：命令 spawn 下载任务、夹具事件泵（time/sync 用于 sleep 与 oneshot）。
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+# 命令层接缝 trait（生产 = Driver，测试 = 脚本桩）。
+async-trait = "0.1"
+# 后端渲染扫码二维码 → PNG data URL（前端不引 qrcode，Web#7）。
+qrcode = { version = "0.14", default-features = false }
+png = "0.18"
+base64 = "0.22"
 driver = { path = "../driver" }
 ui-logic = { path = "../ui-logic" }
 contract = { path = "../contract" }
 
+# 可选：测试桥（R10/G5 用）。cargo test -p gui --features test-bridge 打开。
+[features]
+default = []
+test-bridge = []
+
 [dev-dependencies]
-# 数据根/参数解析单测不落盘。
+# 数据根/参数解析/离线命令单测。
 tempfile = "3"

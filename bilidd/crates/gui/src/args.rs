@@ -1,0 +1,152 @@
+//! 启动参数解析：数据根（D3/R10）+ 夹具/测试模式开关（纯函数，离线可测）。
+//!
+//! 测试隔离（D3/R10）：identifier 编译期固定（com.bilidd.gui），隔离靠启动参数
+//! 覆盖数据根——优先级：--data-dir <path> > --data-dir=<path> > BILIDD_DATA_DIR
+//! > 平台默认目录。
+//!
+//! 夹具模式（--fixture）：不登录、不发真实请求，内核换成 FixtureBackend + 定时
+//! 夹具事件泵，前端仍走真实 command/事件路径（G5 自动化验收用）。
+//! --test 与 test-bridge feature 配合打开后端测试桥（R10；G5 用）。
+
+use std::path::PathBuf;
+
+/// 数据根环境变量（与 CLI 参数等价，便于测试/便携部署）。
+pub const DATA_DIR_ENV: &str = "BILIDD_DATA_DIR";
+/// 数据根命令行开关。
+pub const DATA_DIR_FLAG: &str = "--data-dir";
+/// 夹具模式开关（不登录、不发真实请求，定时推夹具事件）。
+pub const FIXTURE_FLAG: &str = "--fixture";
+/// 测试模式开关（配合 test-bridge feature 打开测试桥）。
+pub const TEST_FLAG: &str = "--test";
+
+/// 应用数据根：config/任务库/日志都挂在这里（G3 用它初始化 store/config）。
+#[derive(Debug, Clone)]
+pub struct DataRoot(pub PathBuf);
+
+impl DataRoot {
+    /// 解析优先级：命令行 > 环境变量 > 平台默认（纯函数，便于离线单测）。
+    pub fn resolve(args: &[String], env: Option<&str>) -> PathBuf {
+        parse_data_dir_flag(args)
+            .or_else(|| env.filter(|v| !v.trim().is_empty()).map(PathBuf::from))
+            .unwrap_or_else(default_data_root)
+    }
+}
+
+/// 启动模式与数据根（run() 只解析一次，命令层从 state 读取）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchOptions {
+    /// 数据根（任务库/凭证/配置的父目录）。
+    pub data_root: PathBuf,
+    /// 夹具模式：内核换成离线夹具实现 + 事件泵。
+    pub fixture: bool,
+    /// 测试模式：允许 test bridge 命令（需编译期 feature 支持）。
+    pub test: bool,
+}
+
+impl LaunchOptions {
+    /// 从命令行参数 + 环境变量解析（纯函数）。
+    pub fn resolve(args: &[String], env: Option<&str>) -> Self {
+        Self {
+            data_root: DataRoot::resolve(args, env),
+            fixture: args.iter().any(|arg| arg == FIXTURE_FLAG),
+            test: args.iter().any(|arg| arg == TEST_FLAG),
+        }
+    }
+}
+
+/// 解析 --data-dir <path> 或 --data-dir=<path>（无值视为未提供）。
+fn parse_data_dir_flag(args: &[String]) -> Option<PathBuf> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if let Some(value) = arg.strip_prefix("--data-dir=") {
+            if !value.trim().is_empty() {
+                return Some(PathBuf::from(value));
+            }
+        } else if arg == DATA_DIR_FLAG {
+            if let Some(value) = iter.next() {
+                if !value.trim().is_empty() {
+                    return Some(PathBuf::from(value));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 平台默认数据根（不依赖 tauri 的路径 API，Builder 之前也能用）。
+fn default_data_root() -> PathBuf {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local).join("bilidd");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".local/share/bilidd");
+    }
+    PathBuf::from(".bilidd")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn flag_with_separate_value_wins_over_env() {
+        let root = DataRoot::resolve(
+            &args(&["--data-dir", "D:\\tmp\\bilidd-test", "--other"]),
+            Some("E:\\env-root"),
+        );
+        assert_eq!(root, PathBuf::from("D:\\tmp\\bilidd-test"));
+    }
+
+    #[test]
+    fn flag_with_equals_value_is_accepted() {
+        let root = DataRoot::resolve(&args(&["--data-dir=D:\\tmp\\bt"]), None);
+        assert_eq!(root, PathBuf::from("D:\\tmp\\bt"));
+    }
+
+    #[test]
+    fn env_is_used_when_flag_absent() {
+        let root = DataRoot::resolve(&args(&[]), Some("E:\\env-root"));
+        assert_eq!(root, PathBuf::from("E:\\env-root"));
+    }
+
+    #[test]
+    fn blank_values_fall_back_to_default() {
+        let fallback = DataRoot::resolve(&args(&[]), None);
+        assert_eq!(
+            DataRoot::resolve(&args(&["--data-dir", "  "]), Some("  ")),
+            fallback
+        );
+        assert_eq!(DataRoot::resolve(&args(&["--data-dir"]), None), fallback);
+    }
+
+    #[test]
+    fn fixture_and_test_flags_are_booleans() {
+        let plain = LaunchOptions::resolve(&args(&["--data-dir", "D:\\x"]), None);
+        assert!(!plain.fixture);
+        assert!(!plain.test);
+
+        let flags = LaunchOptions::resolve(&args(&["--fixture", "--test"]), None);
+        assert!(flags.fixture);
+        assert!(flags.test);
+
+        // 非等值拼写不算打开。
+        let near = LaunchOptions::resolve(&args(&["--fixtures", "--testing"]), None);
+        assert!(!near.fixture);
+        assert!(!near.test);
+    }
+
+    #[test]
+    fn launch_options_dedupes_flags_and_keeps_data_root() {
+        let options = LaunchOptions::resolve(
+            &args(&["--fixture", "--fixture", "--data-dir", "D:\\g3"]),
+            None,
+        );
+        assert!(options.fixture);
+        assert!(!options.test);
+        assert_eq!(options.data_root, PathBuf::from("D:\\g3"));
+    }
+}

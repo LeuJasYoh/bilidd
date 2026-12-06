@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use contract::{Error, Result, TaskStatus};
+use contract::{Error, Result, StreamPreference, TaskStatus};
 use driver::{
     Driver, DriverConfig, FfmpegMuxer, MuxSpec, MuxStrategy, ProbeStrategy, ProbedUrl,
     ProgressCallback, ProgressEvent, QrPollOutcome, Stage,
@@ -478,6 +478,66 @@ fn assert_seq_monotonic(events: &[ProgressEvent]) {
         seqs.windows(2).all(|pair| pair[1] == pair[0] + 1),
         "事件序号必须严格递增: {seqs:?}"
     );
+}
+
+/// 双档画质 playurl（qn=116 AV1 + qn=80 AVC），供选流偏好覆盖断言选了哪一档。
+fn pref_playurl(av1_url: &str, avc_url: &str, audio_url: &str) -> PlayurlInfo {
+    let mut playurl = sample_playurl(avc_url, audio_url);
+    playurl
+        .dash
+        .as_mut()
+        .expect("sample_playurl 带 dash")
+        .video
+        .insert(
+            0,
+            DashStream {
+                id: 116,
+                base_url: av1_url.to_owned(),
+                backup_url: vec![],
+                bandwidth: Some(2_000_000),
+                codecs: "av01.0.09M.08".to_owned(),
+                codecid: 13,
+                ..Default::default()
+            },
+        );
+    playurl
+}
+
+// ---------------- 选流偏好覆盖（resolve_with） ----------------
+
+/// 单次解析覆盖选流偏好：qn=80 只作用于本次调用，Driver 构造偏好不变。
+#[tokio::test]
+async fn resolve_with_overrides_preference_for_single_call() {
+    let av1_url = "https://cdn.test/v116_av1.m4s";
+    let avc_url = "https://cdn.test/v80_avc.m4s";
+    let audio_url = "https://cdn.test/audio.m4s";
+    let h = harness(
+        vec![sample_view("覆盖标题", CID)],
+        vec![pref_playurl(av1_url, avc_url, audio_url)],
+        vec![
+            (av1_url, video_bytes()),
+            (avc_url, video_bytes()),
+            (audio_url, audio_bytes()),
+        ],
+    );
+    // 构造偏好（默认自动最高）：116 AV1。
+    let auto = h.driver.resolve(BVID).await.unwrap();
+    assert_eq!(auto.identity.qn, 116);
+    assert_eq!(auto.identity.codecid, 13);
+
+    // 本次覆盖 qn=80 -> AVC，且只影响本次结果。
+    let pref = StreamPreference {
+        qn: Some(80),
+        ..Default::default()
+    };
+    let picked = h.driver.resolve_with(BVID, pref).await.unwrap();
+    assert_eq!(picked.identity.qn, 80);
+    assert_eq!(picked.identity.codecid, 7);
+    assert_eq!(picked.files[0].qn, 80);
+    assert!(picked.files[0].url.contains("v80_avc.m4s"));
+
+    // 构造偏好未被污染。
+    assert_eq!(h.driver.resolve(BVID).await.unwrap().identity.qn, 116);
 }
 
 // ---------------- 测试 ----------------

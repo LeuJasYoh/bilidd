@@ -245,6 +245,46 @@ async fn hevc_preference_switches_codec_and_keeps_backup_url() {
     assert!(video.backup_urls[0].contains("upos-sz-mirrorcos"));
 }
 
+/// 单次调用的选流偏好覆盖：qn=80 只作用于本次解析，不污染 Resolver 构造偏好。
+#[tokio::test]
+async fn resolve_with_pref_downgrades_qn_for_one_call_only() {
+    let r = resolver(StubApi::fixtures());
+    let downgraded = StreamPreference {
+        qn: Some(80),
+        ..Default::default()
+    };
+    let media = r
+        .resolve_with_pref("BV1Mr1ezGEva", &downgraded)
+        .await
+        .unwrap();
+    // 80 档同时有 AVC/HEVC，默认 codec_order [13,12,7] 在缺 AV1 时先 HEVC。
+    assert_eq!(media.identity.qn, 80);
+    assert_eq!(media.identity.codecid, 12);
+    assert_eq!(media.files[0].qn, 80);
+    assert!(media.files[0].url.contains("v80_hevc.m4s"));
+
+    // 构造偏好未被覆盖：下一次 resolve 仍自动取最高 116 AV1。
+    let again = r.resolve("BV1Mr1ezGEva").await.unwrap();
+    assert_eq!(again.identity.qn, 116);
+    assert_eq!(again.identity.codecid, 13);
+    assert_eq!(r.options().pref.codec_order, vec![13, 12, 7]);
+}
+
+/// 单次调用的编码偏好覆盖：HEVC 优先只在本次解析生效。
+#[tokio::test]
+async fn resolve_with_pref_overrides_codec_order_for_one_call_only() {
+    let r = resolver(StubApi::fixtures());
+    let media = r
+        .resolve_with_pref("BV1Mr1ezGEva", &hevc_pref())
+        .await
+        .unwrap();
+    assert_eq!(media.identity.qn, 116);
+    assert_eq!(media.identity.codecid, 12);
+    assert!(media.files[0].codecs.starts_with("hvc1"));
+    // 构造偏好仍是默认 AV1 序。
+    assert_eq!(r.options().pref.codec_order, vec![13, 12, 7]);
+}
+
 #[tokio::test]
 async fn page_param_selects_cid_and_title() {
     let api = StubApi::fixtures();

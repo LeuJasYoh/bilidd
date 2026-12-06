@@ -44,7 +44,7 @@ mod progress;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use contract::{Error, MediaKind, ResolvedMedia, Result, TaskIdentity};
+use contract::{Error, MediaKind, ResolvedMedia, Result, StreamPreference, TaskIdentity};
 use engine::{DownloadControl, Engine, RangeTransport};
 use net::{ClientOptions, HttpClient, WbiKeyStore, WbiSigner};
 use resolver::{
@@ -345,9 +345,18 @@ impl<A: BiliApi> Driver<A> {
 
     // ---------- 解析 ----------
 
-    /// 用户输入（链接/裸 ID）-> 下载任务（含会员感知选流）。
+    /// 用户输入（链接/裸 ID）-> 下载任务（含会员感知选流；用配置里的选流偏好）。
     pub async fn resolve(&self, input: &str) -> Result<ResolvedMedia> {
         self.resolver.resolve(input).await
+    }
+
+    /// 按**本次传入**的选流偏好解析（GUI 下载页手选画质/编码/音质的落点）。
+    ///
+    /// 只覆盖本次解析的选流偏好（qn/codec_order/audio 等），构造时的
+    /// `DriverConfig.pref` 与其余解析选项保持不变；`resolve` 的签名与行为不变。
+    /// 批量下载的逐项覆盖见 `BatchOptions::pref` / `BatchOptions::with_preference`。
+    pub async fn resolve_with(&self, input: &str, pref: StreamPreference) -> Result<ResolvedMedia> {
+        self.resolver.resolve_with_pref(input, &pref).await
     }
 
     /// 只取元数据摘要（不取流）。

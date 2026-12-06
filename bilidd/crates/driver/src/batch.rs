@@ -22,6 +22,9 @@
 //! - **命名/分层**：`BatchOptions.name_template`（占位符见 naming 模块）渲染后净化
 //!   成交付主干，经 `download_with_stem` 只覆盖主干——扩展名/容器决策/重名
 //!   策略仍走既有 mux 路径；目录可选加「列表标题」「UP 主」两层。
+//! - **选流偏好覆盖**：`BatchOptions.pref` 为 Some 时逐项解析走
+//!   `Driver::resolve_with`（GUI 批量手选画质/编码/音质统一生效）；None 时沿用
+//!   `Driver::resolve`（即 DriverConfig.pref）的既有行为。
 //! - **进度聚合**：BatchEvent 携带总条目数与各计数，足够界面推导「总进度 +
 //!   当前项进度」；库层只回调不打印。
 //!
@@ -36,7 +39,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
-use contract::{Error, Result};
+use contract::{Error, ResolvedMedia, Result, StreamPreference};
 use engine::{is_cancelled, is_paused};
 use resolver::{BiliApi, ListItem, ListItemKind, MediaList};
 
@@ -62,6 +65,9 @@ pub struct BatchOptions {
     pub list_subdir: bool,
     /// 是否再加「UP 主」层（默认 false；owner 为空不加）。
     pub owner_subdir: bool,
+    /// 逐项解析的选流偏好覆盖（None = 用 DriverConfig.pref；Some = 本批每条都按此
+    /// 偏好解析，覆盖画质/编码/音质）。默认 None，保持既有行为。
+    pub pref: Option<StreamPreference>,
 }
 
 impl Default for BatchOptions {
@@ -72,6 +78,7 @@ impl Default for BatchOptions {
             name_template: "{title}".to_owned(),
             list_subdir: true,
             owner_subdir: false,
+            pref: None,
         }
     }
 }
@@ -109,6 +116,15 @@ impl BatchOptions {
     /// 覆盖「UP 主」分层开关。
     pub fn with_owner_subdir(mut self, enabled: bool) -> Self {
         self.owner_subdir = enabled;
+        self
+    }
+
+    /// 覆盖本批逐项解析的选流偏好（None = 保持用 DriverConfig.pref）。
+    ///
+    /// 用于 GUI 批量下载时统一指定画质/编码/音质；逐项解析经
+    /// `Driver::resolve_with`，不改动 Driver 的构造偏好。
+    pub fn with_preference(mut self, pref: StreamPreference) -> Self {
+        self.pref = Some(pref);
         self
     }
 
@@ -615,7 +631,7 @@ async fn run_item<A: BiliApi>(
     }
 
     let input = item_ref.input.clone().unwrap_or_default();
-    let media = match driver.resolve(&input).await {
+    let media = match resolve_item(driver, &input, options.pref.as_ref()).await {
         Ok(media) => media,
         Err(error) => {
             return ItemRun {
@@ -708,6 +724,18 @@ async fn run_item<A: BiliApi>(
             task_id: Some(task_id),
             outcome: failure_outcome(error),
         },
+    }
+}
+
+/// 单条目解析：批量给了选流偏好覆盖就按覆盖解析，否则保持既有 resolve 行为。
+async fn resolve_item<A: BiliApi>(
+    driver: &Driver<A>,
+    input: &str,
+    pref: Option<&StreamPreference>,
+) -> Result<ResolvedMedia> {
+    match pref {
+        Some(pref) => driver.resolve_with(input, pref.clone()).await,
+        None => driver.resolve(input).await,
     }
 }
 
@@ -936,6 +964,26 @@ mod tests {
         assert_eq!(options.name_template, "{title}");
         assert!(options.list_subdir);
         assert!(!options.owner_subdir);
+        assert!(options.pref.is_none(), "默认不覆盖选流偏好");
+        options.validate().unwrap();
+    }
+
+    #[test]
+    fn preference_override_builder_sets_pref() {
+        let pref = StreamPreference {
+            qn: Some(80),
+            codec_order: vec![7, 12, 13],
+            audio_id: Some(30280),
+            prefer_hires: false,
+            prefer_dolby: false,
+        };
+        let options = BatchOptions::default().with_preference(pref);
+        let out = options.pref.as_ref().expect("with_preference 应置 Some");
+        assert_eq!(out.qn, Some(80));
+        assert_eq!(out.codec_order, vec![7, 12, 13]);
+        assert_eq!(out.audio_id, Some(30280));
+        assert!(!out.prefer_hires);
+        assert!(!out.prefer_dolby);
         options.validate().unwrap();
     }
 

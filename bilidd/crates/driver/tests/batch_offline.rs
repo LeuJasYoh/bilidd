@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use contract::{Error, ErrorKind, Result};
+use contract::{Error, ErrorKind, Result, StreamPreference};
 use driver::{
     BatchCallback, BatchEvent, BatchEventKind, BatchOptions, BatchOutcome, BatchStatus, Driver,
     DriverConfig, MuxSpec, MuxStrategy, ProbeStrategy, ProbedUrl,
@@ -135,6 +135,42 @@ impl ScriptedApi {
                 drm_tech_type: None,
             },
         );
+    }
+
+    /// 登记一条双档画质投稿（qn=116 AV1 + qn=80 AVC），供选流偏好覆盖测试。
+    ///
+    /// 复用 add_video 的 view/playurl 骨架，再插入一条 116 档 AV1 流；
+    /// 媒体文件由测试按返回的两条 URL 自行挂到 transport。
+    fn add_multi_pref_video(
+        self: &Self,
+        bvid: &str,
+        aid: u64,
+        cid: u64,
+        title: &str,
+        owner: &str,
+        av1_url: &str,
+        avc_url: &str,
+        audio_url: &str,
+    ) {
+        self.add_video(bvid, aid, cid, title, owner, avc_url, audio_url);
+        let key = api_key(Some(bvid), Some(aid));
+        let mut playurls = self.0.playurls.lock().unwrap();
+        let playurl = playurls.get_mut(&key).expect("add_video 刚插入 playurl");
+        let dash = playurl.dash.as_mut().expect("add_video 带 dash");
+        dash.video.insert(
+            0,
+            DashStream {
+                id: 116,
+                base_url: av1_url.to_owned(),
+                backup_url: vec![],
+                bandwidth: Some(2_000_000),
+                codecs: "av01.0.09M.08".to_owned(),
+                codecid: 13,
+                ..Default::default()
+            },
+        );
+        playurl.quality = Some(116);
+        playurl.accept_quality = vec![116, 80];
     }
 
     fn fail_view(&self, key: &str) {
@@ -575,17 +611,31 @@ struct Harness {
     muxer: Arc<FakeMuxer>,
 }
 
+/// 默认夹具（DriverConfig.pref 与 Resolver 构造偏好都取默认）。
 fn harness() -> Harness {
+    harness_with_pref(StreamPreference::default())
+}
+
+/// 同 harness，但 DriverConfig.pref（及 Resolver 构造偏好）用传入值：
+/// 供「batch 未给 pref 时沿用 config.pref」的回归测试使用。
+fn harness_with_pref(pref: StreamPreference) -> Harness {
     let temp = TempDir::new().unwrap();
     let data_dir = temp.path().join("data");
     let mut config = DriverConfig::with_data_dir(&data_dir);
     config.engine = EngineConfig::for_test();
     // 批量失败隔离测试要快速失败：不重试重新取流。
     config.max_re_resolve = 0;
+    config.pref = pref;
     let out_dir = data_dir.join("out");
 
     let api = ScriptedApi::new();
-    let resolver = Resolver::with_options(api.clone(), ResolveOptions::default());
+    let resolver = Resolver::with_options(
+        api.clone(),
+        ResolveOptions {
+            pref: config.pref.clone(),
+            ..Default::default()
+        },
+    );
     let http = HttpClient::new(ClientOptions::default()).unwrap();
     let store = TaskStore::open(&config.task_db_path).unwrap();
     let transport = Arc::new(FakeTransport::default());
@@ -640,6 +690,35 @@ impl Harness {
             &video_url(bvid),
             &audio_url(bvid),
         );
+    }
+
+    /// 登记一条双档画质视频（qn=116 AV1 / qn=80 AVC）并挂好两条视频流媒体文件。
+    ///
+    /// 返回 (AV1 URL, AVC URL)，供断言本次实际选了哪一档。
+    fn add_multi_pref_video(
+        &self,
+        bvid: &str,
+        aid: u64,
+        cid: u64,
+        title: &str,
+        owner: &str,
+    ) -> (String, String) {
+        let av1_url = format!("https://cdn.test/{bvid}/v116_av1.m4s");
+        let avc_url = format!("https://cdn.test/{bvid}/v80_avc.m4s");
+        self.api.add_multi_pref_video(
+            bvid,
+            aid,
+            cid,
+            title,
+            owner,
+            &av1_url,
+            &avc_url,
+            &audio_url(bvid),
+        );
+        self.transport.add_file(&av1_url, vec![b'V'; 4096]);
+        self.transport.add_file(&avc_url, vec![b'V'; 4096]);
+        self.transport.add_file(&audio_url(bvid), vec![b'A'; 2048]);
+        (av1_url, avc_url)
     }
 
     fn out(&self) -> Option<&Path> {
@@ -908,6 +987,112 @@ async fn download_many_clamps_concurrency_to_three() {
     let max_active = h.api.max_active_views();
     assert!(max_active <= 3, "并发上限必须夹到 3，实际 {max_active}");
     assert_eq!(max_active, 3);
+}
+
+// ---------------- 选流偏好覆盖（BatchOptions.pref） ----------------
+
+/// 批量给了 pref：逐项都按该偏好解析（qn=80 覆盖自动最高 116），且实际下载的
+/// 是 80 档 URL，116 档一次都没碰。
+#[tokio::test]
+async fn download_many_pref_override_applies_to_each_item() {
+    let h = harness();
+    let (av1_a, avc_a) = h.add_multi_pref_video("BV1pa411c7m1", 1, 11, "甲", "UP");
+    let (av1_b, avc_b) = h.add_multi_pref_video("BV1pb411c7m2", 2, 22, "乙", "UP");
+    let list = media_list(
+        None,
+        vec![
+            video_item("BV1pa411c7m1", "甲", "UP", None),
+            video_item("BV1pb411c7m2", "乙", "UP", None),
+        ],
+    );
+    let options = BatchOptions::default()
+        .with_name_template("{title}-{qn}")
+        .with_preference(StreamPreference {
+            qn: Some(80),
+            ..Default::default()
+        });
+    let report = h
+        .driver
+        .download_many(&list, h.out(), options, None)
+        .await
+        .unwrap();
+    assert_eq!(report.status, BatchStatus::Completed);
+    assert_eq!(report.succeeded, 2);
+    for item in &report.items {
+        match &item.outcome {
+            BatchOutcome::Completed { path } => {
+                let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+                assert!(stem.ends_with("-80"), "应按 qn=80 渲染主干，实际 {stem}");
+            }
+            other => panic!("期望完成，实际 {}", other.tag()),
+        }
+    }
+    assert!(h.transport.count_for(&avc_a) > 0);
+    assert!(h.transport.count_for(&avc_b) > 0);
+    assert_eq!(h.transport.count_for(&av1_a), 0, "不应下载 AV1 116 档");
+    assert_eq!(h.transport.count_for(&av1_b), 0, "不应下载 AV1 116 档");
+}
+
+/// pref=None 回归：沿用 DriverConfig.pref（本夹具 config 手选 qn=80）。
+#[tokio::test]
+async fn download_many_without_pref_keeps_config_preference() {
+    let h = harness_with_pref(StreamPreference {
+        qn: Some(80),
+        ..Default::default()
+    });
+    let (av1, avc) = h.add_multi_pref_video("BV1pc411c7m3", 3, 33, "丙", "UP");
+    let list = media_list(None, vec![video_item("BV1pc411c7m3", "丙", "UP", None)]);
+    let report = h
+        .driver
+        .download_many(
+            &list,
+            h.out(),
+            BatchOptions::default().with_name_template("{title}-{qn}"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.succeeded, 1);
+    let path = report.completed_paths().next().expect("应交付一条");
+    let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+    assert!(
+        stem.ends_with("-80"),
+        "应沿用 config.pref 的 qn=80，实际 {stem}"
+    );
+    assert!(h.transport.count_for(&avc) > 0);
+    assert_eq!(h.transport.count_for(&av1), 0);
+}
+
+/// 显式 pref 覆盖优先于 DriverConfig.pref（config qn=80，批量给 qn=116）。
+#[tokio::test]
+async fn download_many_pref_override_beats_config_preference() {
+    let h = harness_with_pref(StreamPreference {
+        qn: Some(80),
+        ..Default::default()
+    });
+    let (av1, avc) = h.add_multi_pref_video("BV1pd411c7m4", 4, 44, "丁", "UP");
+    let list = media_list(None, vec![video_item("BV1pd411c7m4", "丁", "UP", None)]);
+    let report = h
+        .driver
+        .download_many(
+            &list,
+            h.out(),
+            BatchOptions::default()
+                .with_name_template("{title}-{qn}")
+                .with_preference(StreamPreference {
+                    qn: Some(116),
+                    ..Default::default()
+                }),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.succeeded, 1);
+    let path = report.completed_paths().next().expect("应交付一条");
+    let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+    assert!(stem.ends_with("-116"), "显式覆盖应取 qn=116，实际 {stem}");
+    assert!(h.transport.count_for(&av1) > 0);
+    assert_eq!(h.transport.count_for(&avc), 0);
 }
 
 #[tokio::test]

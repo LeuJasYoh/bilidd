@@ -74,13 +74,26 @@ impl<A: BiliApi> Resolver<A> {
         &self.options
     }
 
-    /// 用户输入（链接或裸 ID）-> 可下载任务。
+    /// 用户输入（链接或裸 ID）-> 可下载任务（用构造时的选流偏好）。
     pub async fn resolve(&self, input: &str) -> Result<ResolvedMedia> {
+        self.resolve_with_pref(input, &self.options.pref).await
+    }
+
+    /// 按**本次传入**的选流偏好解析（覆盖构造时的 `ResolveOptions.pref`）。
+    ///
+    /// 用途：GUI 下载页让用户手选画质/编码/音质后，单次解析按手选档位取流；
+    /// 其余选项（番剧路线/分P 覆盖/dm 种子）仍用构造值，且 Resolver 自身的偏好
+    /// 不被改动——同一个 Resolver 并发处理不同偏好的任务互不影响。
+    pub async fn resolve_with_pref(
+        &self,
+        input: &str,
+        pref: &StreamPreference,
+    ) -> Result<ResolvedMedia> {
         let mut target = link::classify(input)?;
         // 短链最多展开两跳（b23.tv -> 内容页；防循环重定向）。
         for _ in 0..2 {
             let LinkTarget::Short { url } = &target else {
-                return self.resolve_target(target).await;
+                return self.resolve_target_with_pref(target, pref).await;
             };
             let expanded = self.api.expand_short(url.clone()).await?;
             if !select::is_expanded(&expanded) {
@@ -94,13 +107,25 @@ impl<A: BiliApi> Resolver<A> {
         Err(Error::fatal(0, "短链展开次数超限（疑似循环重定向）"))
     }
 
-    /// 已分类目标 -> 可下载任务。
+    /// 已分类目标 -> 可下载任务（用构造时的选流偏好）。
     pub async fn resolve_target(&self, target: LinkTarget) -> Result<ResolvedMedia> {
+        self.resolve_target_with_pref(target, &self.options.pref)
+            .await
+    }
+
+    /// 已分类目标 + 本次选流偏好覆盖（内部：resolve / resolve_with_pref 共用）。
+    async fn resolve_target_with_pref(
+        &self,
+        target: LinkTarget,
+        pref: &StreamPreference,
+    ) -> Result<ResolvedMedia> {
         match target {
-            LinkTarget::Video { bvid, aid, page } => self.resolve_video(bvid, aid, page).await,
-            LinkTarget::BangumiEp { ep_id } => self.resolve_ep(ep_id).await,
-            LinkTarget::BangumiSeason { season_id } => self.resolve_season(season_id).await,
-            LinkTarget::BangumiMedia { media_id } => self.resolve_media(media_id).await,
+            LinkTarget::Video { bvid, aid, page } => {
+                self.resolve_video(bvid, aid, page, pref).await
+            }
+            LinkTarget::BangumiEp { ep_id } => self.resolve_ep(ep_id, pref).await,
+            LinkTarget::BangumiSeason { season_id } => self.resolve_season(season_id, pref).await,
+            LinkTarget::BangumiMedia { media_id } => self.resolve_media(media_id, pref).await,
             LinkTarget::Short { url } => Err(Error::fatal(
                 0,
                 format!("短链未展开即进入编排：{url}（内部错误）"),
@@ -171,6 +196,7 @@ impl<A: BiliApi> Resolver<A> {
         bvid: Option<String>,
         aid: Option<u64>,
         page: Option<u32>,
+        pref: &StreamPreference,
     ) -> Result<ResolvedMedia> {
         let view = self.api.view(bvid.clone(), aid).await?;
         let page_no = self.options.page.or(page).unwrap_or(1);
@@ -197,7 +223,7 @@ impl<A: BiliApi> Resolver<A> {
             .playurl_video(identity_bvid.clone(), aid, cid, dm_seed)
             .await?;
         parse::reject_drm(&info)?;
-        let streams = self.select_streams(&info)?;
+        let streams = self.select_streams(&info, pref)?;
         let files = build_files(&streams)?;
 
         let base_title = view.title.clone().unwrap_or_default();
@@ -238,33 +264,38 @@ impl<A: BiliApi> Resolver<A> {
         })
     }
 
-    async fn resolve_ep(&self, ep_id: u64) -> Result<ResolvedMedia> {
+    async fn resolve_ep(&self, ep_id: u64, pref: &StreamPreference) -> Result<ResolvedMedia> {
         let season = self.api.season(Some(ep_id), None).await?;
         let episode = season
             .episode(ep_id)
             .cloned()
             .ok_or_else(|| Error::fatal(-404, format!("season 响应中没有 ep{ep_id}")))?;
-        self.resolve_episode(&season, &episode).await
+        self.resolve_episode(&season, &episode, pref).await
     }
 
-    async fn resolve_season(&self, season_id: u64) -> Result<ResolvedMedia> {
+    async fn resolve_season(
+        &self,
+        season_id: u64,
+        pref: &StreamPreference,
+    ) -> Result<ResolvedMedia> {
         let season = self.api.season(None, Some(season_id)).await?;
         let episode = season
             .first_episode()
             .cloned()
             .ok_or_else(|| Error::fatal(-404, format!("season {season_id} 没有剧集")))?;
-        self.resolve_episode(&season, &episode).await
+        self.resolve_episode(&season, &episode, pref).await
     }
 
-    async fn resolve_media(&self, media_id: u64) -> Result<ResolvedMedia> {
+    async fn resolve_media(&self, media_id: u64, pref: &StreamPreference) -> Result<ResolvedMedia> {
         let season_id = self.api.media_season(media_id).await?;
-        self.resolve_season(season_id).await
+        self.resolve_season(season_id, pref).await
     }
 
     async fn resolve_episode(
         &self,
         season: &SeasonInfo,
         episode: &Episode,
+        pref: &StreamPreference,
     ) -> Result<ResolvedMedia> {
         if episode.cid == 0 {
             return Err(Error::fatal(-1, format!("ep{} 缺 cid", episode.ep_id)));
@@ -279,7 +310,7 @@ impl<A: BiliApi> Resolver<A> {
             )
             .await?;
         parse::reject_drm(&info)?;
-        let streams = self.select_streams(&info)?;
+        let streams = self.select_streams(&info, pref)?;
         let files = build_files(&streams)?;
 
         let season_title = season.title.clone().unwrap_or_default();
@@ -320,9 +351,14 @@ impl<A: BiliApi> Resolver<A> {
 
     // ---------- 内部工具 ----------
 
-    fn select_streams(&self, info: &PlayurlInfo) -> Result<SelectedStreams> {
+    /// 按**调用方传入**的偏好选流（resolve 传构造偏好，resolve_with_pref 传覆盖）。
+    fn select_streams(
+        &self,
+        info: &PlayurlInfo,
+        pref: &StreamPreference,
+    ) -> Result<SelectedStreams> {
         let dash = info.dash_required()?;
-        select::select_streams(dash, &self.options.pref)
+        select::select_streams(dash, pref)
     }
 
     /// dm_img 熵种子：无固定种子时用系统时间纳秒 + 进程 id（每次随机有熵）。

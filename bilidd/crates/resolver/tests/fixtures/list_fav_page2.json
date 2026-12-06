@@ -1,0 +1,31 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "info": {
+      "id": 1103407912,
+      "title": "我的收藏夹",
+      "media_count": 3,
+      "upper": {"mid": 84912, "name": "晓月春日"}
+    },
+    "medias": [
+      {
+        "id": 170001,
+        "bvid": "BV1xx411c7mD",
+        "title": "收藏的视频（跨页重复）",
+        "duration": 100,
+        "pubtime": 1690000000,
+        "upper": {"mid": 123, "name": "视频UP"}
+      },
+      {
+        "id": 170004,
+        "bvid": "BV1zz411c7mF",
+        "title": "第二页新视频",
+        "duration": 30,
+        "pubtime": 1690000010,
+        "upper": {"mid": 789, "name": "新UP"}
+      }
+    ],
+    "has_more": false
+  }
+}

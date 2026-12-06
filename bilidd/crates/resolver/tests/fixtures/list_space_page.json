@@ -1,0 +1,33 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "list": {
+      "vlist": [
+        {
+          "aid": 170001,
+          "bvid": "BV1ww411c7mL",
+          "title": "空间投稿一",
+          "author": "老戴在此",
+          "mid": 2142762,
+          "length": "03:21",
+          "created": 1690000000,
+          "comment": 0,
+          "typeid": 17,
+          "pic": "https://i0.hdslb.com/bfs/archive/sp1.jpg"
+        },
+        {
+          "aid": 0,
+          "bvid": "",
+          "title": "隐藏合集占位",
+          "author": "老戴在此",
+          "mid": 2142762,
+          "length": "0:00",
+          "created": 1690000000,
+          "meta": {"attribute": 156, "id": 3662502, "mid": 2142762}
+        }
+      ]
+    },
+    "page": {"pn": 1, "ps": 40, "count": 2}
+  }
+}

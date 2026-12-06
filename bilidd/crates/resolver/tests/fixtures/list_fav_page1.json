@@ -1,0 +1,62 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "info": {
+      "id": 1103407912,
+      "fid": 1103407912,
+      "mid": 84912,
+      "title": "我的收藏夹",
+      "media_count": 3,
+      "upper": {"mid": 84912, "name": "晓月春日", "face": ""}
+    },
+    "medias": [
+      {
+        "id": 170001,
+        "bvid": "BV1xx411c7mD",
+        "title": "收藏的视频",
+        "intro": "简介",
+        "cover": "https://i0.hdslb.com/bfs/archive/f1.jpg",
+        "duration": 100,
+        "pubtime": 1690000000,
+        "fav_time": 1700000001,
+        "page": 1,
+        "type": 2,
+        "upper": {"mid": 123, "name": "视频UP"}
+      },
+      {
+        "id": 170002,
+        "bvid": "BV1yy411c7mE",
+        "title": "多P视频",
+        "cover": "https://i0.hdslb.com/bfs/archive/f2.jpg",
+        "duration": 600,
+        "pubtime": 1690000002,
+        "fav_time": 1700000002,
+        "page": 3,
+        "type": 2,
+        "upper": {"mid": 123, "name": "视频UP"}
+      },
+      {
+        "id": 170003,
+        "title": "某番剧",
+        "intro": "第一季",
+        "cover": "https://i0.hdslb.com/bfs/archive/f3.jpg",
+        "duration": 1440,
+        "pubtime": 1690000003,
+        "fav_time": 1700000003,
+        "page": 1,
+        "type": 24,
+        "type_name": "番剧",
+        "upper": {"mid": 456, "name": "番剧UP"},
+        "ogv": {
+          "season_id": 48831,
+          "ep_id": 1113720,
+          "type_name": "番剧",
+          "title": "某番剧",
+          "intro": "第一季"
+        }
+      }
+    ],
+    "has_more": true
+  }
+}

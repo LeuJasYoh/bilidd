@@ -1,0 +1,27 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "media_list": [
+      {
+        "id": 170001,
+        "type": 2,
+        "title": "播放列表一",
+        "bv_id": "BV1bb411c7mN",
+        "duration": 120,
+        "pubdate": 1690000000,
+        "upper": {"mid": 123, "name": "视频UP"}
+      },
+      {
+        "id": 170002,
+        "type": 2,
+        "title": "播放列表二",
+        "bv_id": "BV1cc411c7mP",
+        "duration": 240,
+        "pubdate": 1690000001,
+        "upper": {"mid": 123, "name": "视频UP"}
+      }
+    ],
+    "has_more": true
+  }
+}

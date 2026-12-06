@@ -381,7 +381,10 @@ struct RawPlayurl {
 }
 
 /// 剥壳 + 业务码/风控校验，返回载荷节点。
-fn checked_body(raw: &Value) -> Result<Value> {
+///
+/// pub(crate)：列表解析（list 模块）复用同一套三变体剥壳 + 三分类 + voucher 检查，
+/// 避免各端点各写一遍信封逻辑。
+pub(crate) fn checked_body(raw: &Value) -> Result<Value> {
     let peeled = envelope::peel(raw);
     if let Some(code) = peeled.code {
         if code != 0 {

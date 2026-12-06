@@ -1,0 +1,33 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "meta": {
+      "mid": 2142762,
+      "name": "合集·黑神话悟空流程解说",
+      "description": "黑神话悟空 相关节目",
+      "cover": "https://i0.hdslb.com/bfs/archive/c.jpg",
+      "ptime": 1700000000,
+      "total": 2
+    },
+    "archives": [
+      {
+        "aid": 170001,
+        "bvid": "BV1ss411c7mG",
+        "pic": "https://i0.hdslb.com/bfs/archive/s1.jpg",
+        "title": "第一集",
+        "duration": 1800,
+        "pubdate": 1690000000
+      },
+      {
+        "aid": 170002,
+        "bvid": "BV1tt411c7mH",
+        "pic": "https://i0.hdslb.com/bfs/archive/s2.jpg",
+        "title": "第二集",
+        "duration": 2400,
+        "pubdate": 1690000100
+      }
+    ],
+    "page": {"page_size": 30, "page_num": 1, "total": 2}
+  }
+}

@@ -32,6 +32,7 @@ use contract::{Error, Result};
 use net::{GetMetaOptions, HttpClient, WbiSigner};
 use serde_json::Value;
 
+use crate::list::{self, ListApi, ListPage};
 use crate::params::{self, PgcRoute};
 use crate::parse::{self, PlayurlInfo, SeasonInfo, ViewInfo};
 
@@ -209,6 +210,82 @@ impl BiliApi for HttpApi {
     }
 }
 
+/// 列表能力（M3-1）：HttpApi 的 ListApi 实现。
+///
+/// 签名策略见 list 模块文档：空间投稿走 net 的 host 门禁（WBI + dm_img 四件套）；
+/// 其余五个端点用 get_unsigned_json（GetMetaOptions::unsigned 显式不签，仍经限速
+/// 令牌桶 + 四信号熔断记账），**不再用 inner() 裸发**。错误分类复用同一门禁入口。
+impl ListApi for HttpApi {
+    fn fav_page(&self, media_id: u64, pn: u32) -> BoxFuture<'_, Result<ListPage>> {
+        Box::pin(async move {
+            let params = list::fav_list_params(media_id, pn);
+            let raw =
+                get_unsigned_json(&self.client, list::FAV_RESOURCE_LIST_API, &params, None).await?;
+            list::parse_fav_page(&raw)
+        })
+    }
+
+    fn season_page(
+        &self,
+        mid: u64,
+        season_id: u64,
+        page_num: u32,
+    ) -> BoxFuture<'_, Result<ListPage>> {
+        Box::pin(async move {
+            let params = list::season_archives_params(mid, season_id, page_num);
+            let raw =
+                get_unsigned_json(&self.client, list::SEASONS_ARCHIVES_API, &params, None).await?;
+            list::parse_season_page(&raw)
+        })
+    }
+
+    fn series_page(&self, mid: u64, series_id: u64, pn: u32) -> BoxFuture<'_, Result<ListPage>> {
+        Box::pin(async move {
+            let params = list::series_archives_params(mid, series_id, pn);
+            let raw =
+                get_unsigned_json(&self.client, list::SERIES_ARCHIVES_API, &params, None).await?;
+            list::parse_series_page(&raw)
+        })
+    }
+
+    fn space_page(
+        &self,
+        mid: u64,
+        keyword: Option<String>,
+        pn: u32,
+        dm_seed: u64,
+    ) -> BoxFuture<'_, Result<ListPage>> {
+        Box::pin(async move {
+            // WBI 系：先预热密钥（失败 fail-open，unsigned 照发，M0 结论当前不强制）。
+            self.ensure_signed().await;
+            let params = list::space_arc_search_params(mid, keyword.as_deref(), pn, dm_seed);
+            // 走签名门禁（host 命中 api.bilibili.com 时追加 wts/w_rid）。
+            let raw: Value = self
+                .client
+                .get_json(list::SPACE_ARC_SEARCH_API, &params)
+                .await?;
+            list::parse_space_page(&raw)
+        })
+    }
+
+    fn toview_page(&self) -> BoxFuture<'_, Result<ListPage>> {
+        Box::pin(async move {
+            let params = list::toview_params();
+            let raw = get_unsigned_json(&self.client, list::TOVIEW_API, &params, None).await?;
+            list::parse_toview_page(&raw)
+        })
+    }
+
+    fn medialist_page(&self, biz_id: u64, cursor: Option<u64>) -> BoxFuture<'_, Result<ListPage>> {
+        Box::pin(async move {
+            let params = list::medialist_params(biz_id, cursor);
+            let raw = get_unsigned_json(&self.client, list::MEDIALIST_RESOURCE_API, &params, None)
+                .await?;
+            list::parse_medialist_page(&raw)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +322,14 @@ mod tests {
         let api = HttpApi::new(client, None);
         // 只构造，不发请求。
         assert!(api.client().cookie_snapshot().is_empty());
+    }
+
+    #[test]
+    fn http_api_implements_list_api() {
+        fn assert_list_api<T: ListApi + Send + Sync>(_: &T) {}
+        let client = HttpClient::new(ClientOptions::default()).unwrap();
+        let api = HttpApi::new(client, None);
+        assert_list_api(&api);
     }
 
     #[test]

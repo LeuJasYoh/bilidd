@@ -1,0 +1,33 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "count": 2,
+    "list": [
+      {
+        "aid": 170001,
+        "bvid": "BV1aa411c7mM",
+        "cid": 62131,
+        "pic": "https://i0.hdslb.com/bfs/archive/t1.jpg",
+        "title": "稍后再看视频",
+        "duration": 300,
+        "pubdate": 1690000000,
+        "add_at": 1700000000,
+        "owner": {"mid": 123, "name": "视频UP"},
+        "progress": 0
+      },
+      {
+        "aid": 0,
+        "bvid": "",
+        "cid": 0,
+        "pic": "https://i0.hdslb.com/bfs/archive/t2.jpg",
+        "title": "稍后再看番剧",
+        "duration": 1440,
+        "pubdate": 1690000000,
+        "add_at": 1700000001,
+        "pgc_label": "番剧",
+        "bangumi": {"ep_id": 1113720, "season_id": 48831}
+      }
+    ]
+  }
+}

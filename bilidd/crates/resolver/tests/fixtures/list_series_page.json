@@ -1,0 +1,23 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "archives": [
+      {
+        "aid": 170001,
+        "bvid": "BV1uu411c7mJ",
+        "title": "直播回放一",
+        "duration": 9552,
+        "pubdate": 1661016330
+      },
+      {
+        "aid": 170002,
+        "bvid": "BV1vv411c7mK",
+        "title": "直播回放二",
+        "duration": 7200,
+        "pubdate": 1661100000
+      }
+    ],
+    "page": {"size": 30, "pn": 1, "total": 2}
+  }
+}

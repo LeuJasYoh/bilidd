@@ -40,6 +40,7 @@ pub mod api;
 pub mod envelope;
 pub mod errors;
 pub mod link;
+pub mod list;
 pub mod params;
 pub mod parse;
 pub mod resolve;
@@ -49,6 +50,10 @@ pub use api::{BiliApi, BoxFuture, HttpApi};
 pub use envelope::{peel, playinfo_body, Peeled};
 pub use errors::{map_api_code, voucher_error};
 pub use link::{classify, LinkTarget};
+pub use list::{
+    classify_list, ListApi, ListItem, ListItemKind, ListOptions, ListPage, ListResolver,
+    ListTarget, MediaList, NoopSleeper, Sleeper, ThreadSleeper,
+};
 pub use params::PgcRoute;
 pub use parse::{
     reject_drm, Dash, DashStream, DolbyNode, Durl, Episode, FlacNode, Owner, PageInfo, PlayurlInfo,

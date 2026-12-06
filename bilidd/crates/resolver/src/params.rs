@@ -8,8 +8,8 @@
 //! - 番剧旧版 fnval=143312 = 131072+12240（M0 实测可拿 4K/HDR，默认）；
 //!   v2 路线 fnval=12240 = 4048+8192（yt-dlp 路线，131072 位非必需）。
 //! - 签名策略（D2 显式表）：wbi 系（view/投稿 playurl）经 net 签名门禁；
-//!   pgc/review 系显式不签名（同样在 api.bilibili.com，必须绕开 host 门禁，
-//!   由 api::HttpApi 走 unsigned 分支）。
+//!   pgc/review 系显式不签名（同样在 api.bilibili.com，不能靠 host 门禁区分，
+//!   由 api::HttpApi 经 net::GetMetaOptions::unsigned() 显式表达，仍走限速/熔断门禁）。
 //! - dm_img 四件套（D4 修订）：playurl 默认携带，每次随机有熵，
 //!   借 yt-dlp extractor/bilibili.py:169-211（Unlicense）的"空壳但随机"思路；
 //!   随机源以 seed 注入，保证纯函数可离线复算（生产用系统熵）。

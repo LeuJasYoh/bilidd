@@ -132,6 +132,85 @@ impl Clone for ClientOptions {
     }
 }
 
+/// 一次 GET/POST 的响应元数据：状态码 + 响应头 + 响应体文本。
+///
+/// 会话层（登录凭证收割）需要**原始响应头**（多条 Set-Cookie），而
+/// [HttpClient::get] 只回文本；[HttpClient::get_with_meta] /
+/// [HttpClient::post_form_with_meta] 是它的门禁等价入口（限速 + 熔断 +
+/// 风控信号记账一条不少，可显式不签名、可覆盖 Referer）。
+/// 非 2xx 默认按 [crate::classify] 报错（与 get 语义一致）；需要自行看
+/// 状态码的调用方用 [GetMetaOptions::raw_status] 原样取回（风控信号仍会报
+/// ReResolve —— 那属于门禁，不是状态码分类）。
+#[derive(Debug, Clone)]
+pub struct HttpMeta {
+    /// HTTP 状态码（raw_status 下非 2xx 也原样给出）。
+    pub status: u16,
+    /// 响应头（Set-Cookie 原文在此）。
+    pub headers: HeaderMap,
+    /// 响应体文本。
+    pub body: String,
+}
+
+impl HttpMeta {
+    /// 2xx 视为成功。
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
+/// [HttpClient::get_with_meta] / [HttpClient::post_form_with_meta] 的请求选项。
+///
+/// 默认（[Self::signed]）= 走签名门禁 + 非 2xx 报错，与 HttpClient::get 等价。
+/// 两个 D2 特例用 builder 方法显式表达，调用方**不再需要碰 inner()**：
+/// - [Self::unsigned]：显式不签名。pgc/review/登录链与 wbi 同在
+///   api.bilibili.com，不能靠 host 门禁区分，必须由调用方选择；
+/// - [Self::raw_status]：非风控的非 2xx 原样返回（会话层要看 404 等状态码自行决策）；
+/// - [Self::with_referer]：覆盖构造期默认 Referer（番剧取流实测必须）。
+#[derive(Debug, Clone, Copy)]
+pub struct GetMetaOptions<'a> {
+    signed: bool,
+    referer: Option<&'a str>,
+    raw_status: bool,
+}
+
+impl<'a> GetMetaOptions<'a> {
+    /// 签名 + 非 2xx 报错（与 HttpClient::get 语义一致）。
+    pub const fn signed() -> Self {
+        Self {
+            signed: true,
+            referer: None,
+            raw_status: false,
+        }
+    }
+
+    /// 显式不签名（pgc/review/登录链）；其余门禁（限速/熔断/风控记账）照旧。
+    pub const fn unsigned() -> Self {
+        Self {
+            signed: false,
+            referer: None,
+            raw_status: false,
+        }
+    }
+
+    /// 覆盖默认 Referer（只影响本请求）。
+    pub const fn with_referer(mut self, referer: &'a str) -> Self {
+        self.referer = Some(referer);
+        self
+    }
+
+    /// 非风控的非 2xx 原样返回（会话层自己看状态码）；2xx 语义不变。
+    pub const fn raw_status(mut self) -> Self {
+        self.raw_status = true;
+        self
+    }
+}
+
+impl Default for GetMetaOptions<'_> {
+    fn default() -> Self {
+        Self::signed()
+    }
+}
+
 /// 共享异步 HTTP 客户端。Clone 共享同一 Client 连接池与同一 cookie jar。
 #[derive(Clone)]
 pub struct HttpClient {
@@ -193,6 +272,11 @@ pub fn host_is_signed(url: &str, signed_hosts: &[String]) -> bool {
 /// API host 门禁（纯函数）：host 命中该表才受限速器 + 风控熔断约束。
 pub fn host_is_api(url: &str, api_hosts: &[String]) -> bool {
     host_matches(url, api_hosts)
+}
+
+/// Referer 覆盖头的构造：非法值属于配置问题 → Fatal（不是传输抖动）。
+fn referer_header(referer: &str) -> Result<HeaderValue> {
+    HeaderValue::from_str(referer).map_err(|e| Error::fatal(0, format!("Referer 非法: {e}")))
 }
 
 fn apply_proxy(
@@ -392,16 +476,33 @@ impl HttpClient {
         )
     }
 
-    /// 读 API 文本响应：状态/响应头 → JSON 体三层风控检测 + 熔断记账。
+    /// 读 API 响应元数据：状态/响应头 → 可选风控检测 + 熔断记账。
     ///
     /// 非 API host 走原始语义（只查状态码，不做风控检测）——保持 M1 行为。
-    async fn read_api_text(&self, url: &str, resp: reqwest::Response) -> Result<String> {
-        if !self.is_api_request(url) {
-            let resp = classify::check_status(resp, url).await?;
-            return resp.text().await.map_err(|e| classify::from_transport(&e));
-        }
+    /// fail_on_status=true 时非 2xx 用 classify::status_error 报错（与 check_status
+    /// 完全同一分类）；false 时（raw_status）只把状态原样带回，风控信号仍报 ReResolve。
+    async fn read_api_meta(
+        &self,
+        url: &str,
+        resp: reqwest::Response,
+        fail_on_status: bool,
+    ) -> Result<HttpMeta> {
         let status = resp.status().as_u16();
         let headers = resp.headers().clone();
+        if !self.is_api_request(url) {
+            if fail_on_status && !resp.status().is_success() {
+                return Err(classify::status_error(status, url));
+            }
+            let body = resp
+                .text()
+                .await
+                .map_err(|e| classify::from_transport(&e))?;
+            return Ok(HttpMeta {
+                status,
+                headers,
+                body,
+            });
+        }
         // 第一层：状态 + 响应头（412 / gaia 头无需读体即可判定）。
         let head_signals = classify::RiskSignals::from_response(status, &headers, None);
         if head_signals.is_risk_control() {
@@ -410,23 +511,43 @@ impl HttpClient {
         }
         if !resp.status().is_success() {
             self.breaker.record_failure();
-            return Err(classify::status_error(status, url));
+            if fail_on_status {
+                return Err(classify::status_error(status, url));
+            }
+            let body = resp
+                .text()
+                .await
+                .map_err(|e| classify::from_transport(&e))?;
+            return Ok(HttpMeta {
+                status,
+                headers,
+                body,
+            });
         }
-        let text = match resp.text().await {
-            Ok(text) => text,
+        let body = match resp.text().await {
+            Ok(body) => body,
             Err(e) => {
                 self.breaker.record_failure();
                 return Err(classify::from_transport(&e));
             }
         };
         // 第二层：JSON 体（根 code 风控族 / code=0 但 data.v_voucher 的隐性风控）。
-        let body_signals = classify::RiskSignals::from_response(status, &headers, Some(&text));
+        let body_signals = classify::RiskSignals::from_response(status, &headers, Some(&body));
         if body_signals.is_risk_control() {
             self.breaker.record_risk(&body_signals);
             return Err(self.risk_error(status, url));
         }
         self.breaker.record_success();
-        Ok(text)
+        Ok(HttpMeta {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    /// 读 API 文本响应（get/get_bytes 之外的文本入口）：门禁记账后只回体。
+    async fn read_api_text(&self, url: &str, resp: reqwest::Response) -> Result<String> {
+        Ok(self.read_api_meta(url, resp, true).await?.body)
     }
 
     /// 读 API 原始字节响应（protobuf 等）：状态/头必检，体只在可 UTF-8 时做 JSON 风控检测。
@@ -528,17 +649,43 @@ impl HttpClient {
         req
     }
 
-    /// 不签名 GET → 文本（错误按 contract 三分类；API host 受限速/熔断门禁）。
-    pub async fn get_unsigned(&self, url: &str, params: &[(String, String)]) -> Result<String> {
+    /// GET → 响应元数据（status + headers + body），经完整 API 门禁：
+    /// 熔断/限速前置、四信号风控记账、可签名或**显式不签名**、Referer 覆盖。
+    ///
+    /// 这是 resolver 的 pgc 路径与会话层凭证收割的统一收口——调用方不再碰
+    /// inner()。错误分类与 get 一致：传输错误 from_transport；fail-on-status
+    /// （默认）时非 2xx 走 classify::status_error；风控命中 ReResolve。
+    pub async fn get_with_meta(
+        &self,
+        url: &str,
+        params: &[(String, String)],
+        options: GetMetaOptions<'_>,
+    ) -> Result<HttpMeta> {
         self.api_preflight(url).await?;
-        let resp = match self.unsigned_builder(url, params).send().await {
+        let mut req = if options.signed {
+            self.get_builder(url, params)
+        } else {
+            self.unsigned_builder(url, params)
+        };
+        if let Some(referer) = options.referer {
+            req = req.header(REFERER, referer_header(referer)?);
+        }
+        let resp = match req.send().await {
             Ok(resp) => resp,
             Err(e) => {
                 self.note_transport_failure(url);
                 return Err(classify::from_transport(&e));
             }
         };
-        self.read_api_text(url, resp).await
+        self.read_api_meta(url, resp, !options.raw_status).await
+    }
+
+    /// 不签名 GET → 文本（错误按 contract 三分类；API host 受限速/熔断门禁）。
+    pub async fn get_unsigned(&self, url: &str, params: &[(String, String)]) -> Result<String> {
+        Ok(self
+            .get_with_meta(url, params, GetMetaOptions::unsigned())
+            .await?
+            .body)
     }
 
     /// 不签名 GET → JSON。
@@ -564,15 +711,10 @@ impl HttpClient {
     /// 签名 GET → 文本。非 2xx 按 contract 三分类报错；API host 受限速/熔断门禁，
     /// 四信号风控响应返回 ReResolve（绝不傻重试）。
     pub async fn get(&self, url: &str, params: &[(String, String)]) -> Result<String> {
-        self.api_preflight(url).await?;
-        let resp = match self.get_builder(url, params).send().await {
-            Ok(resp) => resp,
-            Err(e) => {
-                self.note_transport_failure(url);
-                return Err(classify::from_transport(&e));
-            }
-        };
-        self.read_api_text(url, resp).await
+        Ok(self
+            .get_with_meta(url, params, GetMetaOptions::signed())
+            .await?
+            .body)
     }
 
     /// 签名 GET → JSON。解码失败按 RetryBlock（畸形响应可能是风控页/传输截断，
@@ -598,6 +740,38 @@ impl HttpClient {
             }
         };
         self.read_api_bytes(url, resp).await
+    }
+
+    /// POST 表单 → 响应元数据（登录/刷新链路：要原始 Set-Cookie 响应头）。
+    ///
+    /// 与 [HttpClient::get_with_meta] 同一套门禁（限速 + 熔断 + 风控记账）。
+    /// signed 时把签名参数追加进 query（登录链实际用法是显式 unsigned：
+    /// passport 登录 API 不需要 WBI）。
+    pub async fn post_form_with_meta(
+        &self,
+        url: &str,
+        form: &[(String, String)],
+        options: GetMetaOptions<'_>,
+    ) -> Result<HttpMeta> {
+        self.api_preflight(url).await?;
+        let mut req = self.client.post(url).form(form);
+        if options.signed {
+            let all = self.signed_params(url, &[]);
+            if !all.is_empty() {
+                req = req.query(&all);
+            }
+        }
+        if let Some(referer) = options.referer {
+            req = req.header(REFERER, referer_header(referer)?);
+        }
+        let resp = match req.send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                self.note_transport_failure(url);
+                return Err(classify::from_transport(&e));
+            }
+        };
+        self.read_api_meta(url, resp, !options.raw_status).await
     }
 
     /// 签名 POST（JSON 体）→ 文本（API host 受限速/熔断门禁）。
@@ -675,7 +849,11 @@ impl HttpClient {
             .unwrap_or_default()
     }
 
-    /// 内部 reqwest Client 只读访问（engine 下载/Range 用）。
+    /// 内部 reqwest Client 只读访问（**仅** engine 的流式/Range 下载与历史测试用）。
+    ///
+    /// API 请求一律走门禁入口（get/get_json/get_with_meta/get_unsigned/post*）：
+    /// 直发会绕过限速令牌桶、四信号熔断与签名门禁。resolver/session 已收口，
+    /// 不要再新增生产调用点。
     pub fn inner(&self) -> &Client {
         &self.client
     }
@@ -1255,6 +1433,8 @@ mod tests {
     struct MockServer {
         addr: std::net::SocketAddr,
         requests: Arc<AtomicUsize>,
+        /// 完整请求字节（请求行 + 头 + body），门禁行为断言用。
+        raw_requests: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
         stop: Arc<AtomicBool>,
         handle: Option<std::thread::JoinHandle<()>>,
     }
@@ -1270,8 +1450,10 @@ mod tests {
             listener.set_nonblocking(true).expect("nonblocking");
             let addr = listener.local_addr().expect("local addr");
             let requests = Arc::new(AtomicUsize::new(0));
+            let raw_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
             let stop = Arc::new(AtomicBool::new(false));
             let thread_requests = requests.clone();
+            let thread_raw_requests = raw_requests.clone();
             let thread_stop = stop.clone();
             let handle = std::thread::spawn(move || {
                 while !thread_stop.load(Ordering::SeqCst) {
@@ -1283,11 +1465,15 @@ mod tests {
                             let _ = stream.set_nonblocking(false);
                             let _ =
                                 stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-                            if read_request(&mut stream).is_none() {
+                            let Some(request) = read_request(&mut stream) else {
                                 // 没收到完整请求（对端断开/超时）：不计数、不回包。
                                 continue;
-                            }
+                            };
                             thread_requests.fetch_add(1, Ordering::SeqCst);
+                            thread_raw_requests
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .push(request);
                             let mut response = format!("{status_line}\r\n");
                             for (name, value) in &headers {
                                 response.push_str(&format!("{name}: {value}\r\n"));
@@ -1309,6 +1495,7 @@ mod tests {
             Self {
                 addr,
                 requests,
+                raw_requests,
                 stop,
                 handle: Some(handle),
             }
@@ -1320,6 +1507,15 @@ mod tests {
 
         fn request_count(&self) -> usize {
             self.requests.load(Ordering::SeqCst)
+        }
+
+        /// 最后一个完整请求的原文（UTF-8 有损）；没收到请求时 None。
+        fn last_request(&self) -> Option<String> {
+            self.raw_requests
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .last()
+                .map(|raw| String::from_utf8_lossy(raw).into_owned())
         }
     }
 
@@ -1475,5 +1671,260 @@ mod tests {
         assert!(Arc::ptr_eq(&client.health(), &clone.health()));
         // 默认熔断器为 Closed（健康态）。
         assert_eq!(client.breaker().state(), BreakerState::Closed);
+    }
+
+    // ---------- P0-3：get_with_meta 门禁入口（离线，零外网） ----------
+
+    /// 127.0.0.1 同时进签名表与 API 表：同一 host 上可验证"签 vs 显式不签"。
+    fn gated_local_client() -> HttpClient {
+        let signer =
+            WbiSigner::with_clock(WbiKeyStore::with_keys(&img_a(), &sub_b()), || 1_700_000_000);
+        HttpClient::new(ClientOptions {
+            signer: Some(Arc::new(signer)),
+            signed_hosts: Some(vec!["127.0.0.1".to_owned()]),
+            api_hosts: Some(vec!["127.0.0.1".to_owned()]),
+            rate_limiter: Some(Arc::new(crate::guard::NoopRateLimiter)),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    /// 本地 mock 客户端：127.0.0.1 当 API host，限速注入 Noop（测试不等待）。
+    fn noop_local_client() -> HttpClient {
+        HttpClient::new(ClientOptions {
+            api_hosts: Some(vec!["127.0.0.1".to_owned()]),
+            rate_limiter: Some(Arc::new(crate::guard::NoopRateLimiter)),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    /// 从原始请求文本里取某个头的值（大小写不敏感）。
+    fn header_line(request: &str, name: &str) -> Option<String> {
+        request.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_owned())
+        })
+    }
+
+    #[tokio::test]
+    async fn get_with_meta_acquires_token_on_api_host_only() {
+        let server = MockServer::start(
+            "HTTP/1.1 200 OK",
+            vec![("content-type", "application/json".to_owned())],
+            r#"{"code":0,"data":{}}"#,
+        );
+        let limiter = Arc::new(CountingLimiter::default());
+        let client = local_client(None, Some(limiter.clone()));
+        let meta = client
+            .get_with_meta(&server.url("/x/y"), &[], GetMetaOptions::signed())
+            .await
+            .unwrap();
+        assert_eq!(meta.status, 200);
+        assert!(meta.is_success());
+        assert!(meta.body.contains("\"code\":0"));
+        // API host：先过限速令牌桶再发。
+        assert_eq!(limiter.count(), 1);
+
+        // 非 API host（默认表）：不 acquire（媒体/CDN 不被 API 限速拖慢）。
+        let server2 = MockServer::start("HTTP/1.1 200 OK", vec![], "{}");
+        let limiter2 = Arc::new(CountingLimiter::default());
+        let client2 = HttpClient::new(ClientOptions {
+            rate_limiter: Some(limiter2.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+        client2
+            .get_with_meta(&server2.url("/v.m4s"), &[], GetMetaOptions::signed())
+            .await
+            .unwrap();
+        assert_eq!(limiter2.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn get_with_meta_unsigned_never_signs_on_signed_host() {
+        let server = MockServer::start("HTTP/1.1 200 OK", vec![], "{}");
+        let client = gated_local_client();
+        let params = vec![("bvid".to_owned(), "BV1xx411c7mD".to_owned())];
+        // 同一 host：默认 signed 选项确实追加 wts/w_rid（证明签名门禁在工作）。
+        client
+            .get_with_meta(
+                &server.url("/x/player/wbi/playurl"),
+                &params,
+                GetMetaOptions::signed(),
+            )
+            .await
+            .unwrap();
+        let signed_req = server.last_request().expect("应收到签名请求");
+        assert!(signed_req.contains("w_rid="), "{signed_req}");
+        assert!(signed_req.contains("wts=1700000000"), "{signed_req}");
+        // 显式不签名：同 host、同参数，绝不带签名参数（pgc/review 的 D2 语义）。
+        client
+            .get_with_meta(
+                &server.url("/pgc/player/web/playurl"),
+                &params,
+                GetMetaOptions::unsigned(),
+            )
+            .await
+            .unwrap();
+        let unsigned_req = server.last_request().expect("应收到不签名请求");
+        assert!(!unsigned_req.contains("w_rid="), "{unsigned_req}");
+        assert!(!unsigned_req.contains("wts="), "{unsigned_req}");
+        assert!(unsigned_req.contains("bvid=BV1xx411c7mD"), "{unsigned_req}");
+    }
+
+    #[tokio::test]
+    async fn get_with_meta_referer_override_applies() {
+        let server = MockServer::start(
+            "HTTP/1.1 200 OK",
+            vec![("content-type", "application/json".to_owned())],
+            r#"{"code":0,"result":{}}"#,
+        );
+        let client = noop_local_client();
+        let referer = "https://www.bilibili.com/bangumi/play/ep1113720";
+        client
+            .get_with_meta(
+                &server.url("/pgc/player/web/playurl"),
+                &[],
+                GetMetaOptions::unsigned().with_referer(referer),
+            )
+            .await
+            .unwrap();
+        let req = server.last_request().expect("应收到请求");
+        // 只覆盖本请求的 Referer（不是叠加多头）。
+        assert_eq!(header_line(&req, "referer").as_deref(), Some(referer));
+        assert_eq!(req.matches("referer:").count(), 1, "{req}");
+        // 不传覆盖时仍用构造期默认 Referer。
+        client
+            .get_with_meta(&server.url("/x/y"), &[], GetMetaOptions::unsigned())
+            .await
+            .unwrap();
+        let req2 = server.last_request().expect("应收到第二个请求");
+        assert_eq!(
+            header_line(&req2, "referer").as_deref(),
+            Some(DEFAULT_REFERER)
+        );
+    }
+
+    #[tokio::test]
+    async fn get_with_meta_non_2xx_classification_unchanged() {
+        // 非 2xx 默认报错，分类与 check_status（contract::from_http_status）完全一致。
+        let client = noop_local_client();
+        let cases = [
+            (
+                "HTTP/1.1 500 Internal Server Error",
+                contract::ErrorKind::RetryBlock,
+            ),
+            ("HTTP/1.1 403 Forbidden", contract::ErrorKind::ReResolve),
+            ("HTTP/1.1 404 Not Found", contract::ErrorKind::Fatal),
+        ];
+        for (status_line, expected) in cases {
+            let server = MockServer::start(status_line, vec![], "");
+            let err = client
+                .get_with_meta(&server.url("/x/y"), &[], GetMetaOptions::signed())
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind, expected, "{status_line}");
+            assert!(
+                err.message.contains("HTTP "),
+                "{status_line}: {}",
+                err.message
+            );
+            assert!(
+                err.message.contains("/x/y"),
+                "{status_line}: {}",
+                err.message
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn get_with_meta_raw_status_returns_non_2xx_as_data() {
+        // 会话层要看状态码自行决策（correspond 404）：raw_status 原样带回 status/body。
+        let server = MockServer::start(
+            "HTTP/1.1 404 Not Found",
+            vec![("content-type", "text/plain".to_owned())],
+            "not found",
+        );
+        let client = noop_local_client();
+        let meta = client
+            .get_with_meta(
+                &server.url("/correspond/1/abc"),
+                &[],
+                GetMetaOptions::unsigned().raw_status(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(meta.status, 404);
+        assert!(!meta.is_success());
+        assert_eq!(meta.body, "not found");
+    }
+
+    #[tokio::test]
+    async fn get_with_meta_risk_signals_open_breaker_even_raw_status() {
+        // 风控信号属于门禁：raw_status 只影响普通非 2xx，412/gaia 仍报 ReResolve 并记账。
+        let server = MockServer::start(
+            "HTTP/1.1 412 Precondition Failed",
+            vec![
+                ("content-type", "application/json".to_owned()),
+                ("x-bili-gaia-vvoucher", "gv".to_owned()),
+            ],
+            "{}",
+        );
+        let (breaker, _clock) = manual_breaker();
+        let client = local_client(Some(breaker.clone()), None);
+        let err = client
+            .get_with_meta(
+                &server.url("/x/y"),
+                &[],
+                GetMetaOptions::unsigned().raw_status(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, contract::ErrorKind::ReResolve);
+        assert!(err.message.contains("风控"), "{}", err.message);
+        assert_eq!(breaker.state(), BreakerState::Open);
+        assert_eq!(server.request_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn post_form_with_meta_returns_status_headers_and_body() {
+        // 会话层 post_form 收口：表单体编码、状态、Set-Cookie 响应头都要带回。
+        let server = MockServer::start(
+            "HTTP/1.1 200 OK",
+            vec![
+                ("content-type", "application/json".to_owned()),
+                ("set-cookie", "SESSDATA=abc; Path=/".to_owned()),
+            ],
+            r#"{"code":0}"#,
+        );
+        let client = noop_local_client();
+        let form = vec![("refresh_token".to_owned(), "rt123".to_owned())];
+        let meta = client
+            .post_form_with_meta(
+                &server.url("/x/passport-login/web/cookie/refresh"),
+                &form,
+                GetMetaOptions::unsigned().raw_status(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(meta.status, 200);
+        assert_eq!(meta.body, r#"{"code":0}"#);
+        let cookies: Vec<_> = meta.headers.get_all("set-cookie").iter().collect();
+        assert_eq!(cookies.len(), 1);
+        assert!(cookies[0].to_str().unwrap().contains("SESSDATA=abc"));
+        let req = server.last_request().expect("应收到 POST 请求");
+        assert!(
+            req.starts_with("POST /x/passport-login/web/cookie/refresh"),
+            "{req}"
+        );
+        assert!(
+            req.to_lowercase()
+                .contains("content-type: application/x-www-form-urlencoded"),
+            "{req}"
+        );
+        assert!(req.contains("refresh_token=rt123"), "{req}");
     }
 }

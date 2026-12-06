@@ -11,8 +11,10 @@
 //! - wbi 系（view / 投稿 playurl）：走 HttpClient 的 host 门禁签名器，请求前
 //!   ensure_keys 预热（失败 fail-open：unsigned 照发，M0 结论当前不强制校验）；
 //! - pgc 系（season / pgc playurl / review）：**显式不签名**。它们同样落在
-//!   api.bilibili.com，会被 net 的 host 门禁误签，因此统一走 inner() 裸请求
-//!   分支（net 已公开该接缝 + classify 分类函数），并在注释与测试里钉死。
+//!   api.bilibili.com，会被 net 的 host 门禁误签，因此统一走 net 的
+//!   HttpClient::get_with_meta + GetMetaOptions::unsigned()（显式不签选项），
+//!   仍然经过限速令牌桶 + 四信号熔断门禁（不再用 inner() 裸请求绕门禁）。
+//!   番剧取流的 Referer 覆盖由同一个入口的 with_referer 表达。
 //!
 //! ## 短链展开
 //!
@@ -27,8 +29,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use contract::{Error, Result};
-use net::classify;
-use net::{HttpClient, WbiSigner};
+use net::{GetMetaOptions, HttpClient, WbiSigner};
 use serde_json::Value;
 
 use crate::params::{self, PgcRoute};
@@ -95,27 +96,26 @@ impl HttpApi {
     }
 }
 
-/// 无签名 GET -> JSON（pgc/review 系专用，绕开 net 的 host 门禁）。
+/// 显式不签名 GET -> JSON（pgc/review 系专用，**不**绕 net 门禁）。
 ///
+/// net 的签名门禁只看 host，pgc 与 wbi 同落在 api.bilibili.com——"不签"必须由
+/// 调用方显式选择：这里用 GetMetaOptions::unsigned() 表达 D2 的"不签"，
+/// 但仍经 net 的限速令牌桶 + 四信号熔断/风控记账（不再用 inner() 裸发）。
 /// referer 显式覆盖时使用（番剧取流 M0 实测 Referer 必须）；None 时沿用
-/// HttpClient 构造期默认 Referer。状态码分类委托 net::classify（三分类）。
+/// HttpClient 构造期默认 Referer。非 2xx 分类由 net 的同一入口委托
+/// classify::status_error（与旧 check_status 语义一致），JSON 解析留在本层。
 async fn get_unsigned_json(
     client: &HttpClient,
     url: &str,
     params: &[(String, String)],
     referer: Option<&str>,
 ) -> Result<Value> {
-    let mut req = client.inner().get(url).query(params);
+    let mut options = GetMetaOptions::unsigned();
     if let Some(referer) = referer {
-        req = req.header(reqwest::header::REFERER, referer);
+        options = options.with_referer(referer);
     }
-    let resp = req.send().await.map_err(|e| classify::from_transport(&e))?;
-    let resp = classify::check_status(resp, url).await?;
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| classify::from_transport(&e))?;
-    serde_json::from_str(&text)
+    let meta = client.get_with_meta(url, params, options).await?;
+    serde_json::from_str(&meta.body)
         .map_err(|e| Error::retry_block(0, format!("JSON 解码失败（{url}）: {e}")))
 }
 
@@ -200,7 +200,7 @@ impl BiliApi for HttpApi {
         route: PgcRoute,
     ) -> BoxFuture<'_, Result<PlayurlInfo>> {
         Box::pin(async move {
-            // 不签名（D2）：走 unsigned 分支；Referer 强制番剧页（M0 实测必须）。
+            // 不签名（D2）：GetMetaOptions::unsigned()；Referer 强制番剧页（M0 实测必须）。
             let params = params::pgc_playurl_params(ep_id, Some(cid), bvid.as_deref(), route);
             let referer = params::pgc_referer(ep_id);
             let raw = get_unsigned_json(&self.client, route.url(), &params, Some(&referer)).await?;

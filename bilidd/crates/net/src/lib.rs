@@ -9,8 +9,11 @@
 //!   默认桌面 Edge UA + Referer=https://www.bilibili.com/；媒体下载请求
 //!   Accept-Encoding: identity（防压缩致长度不一致，借 yt-dlp http.py:43，Unlicense）；
 //!   签名按 host 门禁（默认只对 api.bilibili.com）；**API 请求**（get/get_json/
-//!   get_unsigned/post*）send 前过限速令牌桶与风控熔断门禁，响应按四信号记账；
-//!   媒体/CDN 请求（media_builder/range_builder）不限速、不熔断。
+//!   get_unsigned/get_with_meta/post*）send 前过限速令牌桶与风控熔断门禁，
+//!   响应按四信号记账；get_with_meta 是"要状态/响应头"调用方（resolver pgc、
+//!   会话登录凭证收割）的统一门禁入口，可显式不签名并覆盖 Referer，
+//!   调用方不需要再碰 inner()。媒体/CDN 请求（media_builder/range_builder）
+//!   不限速、不熔断。
 //! - [`wbi`]：WBI 签名器（实现 contract::RequestSigner），密钥会话级缓存、
 //!   30s 节流 + 单飞懒加载、nav fail-open（不查 code 直取 wbi_img，M0 D3 实测背书）。
 //!   密码学与编码全部委托 protocol::wbi（%20 语义，金向量钉死）。
@@ -59,9 +62,9 @@ pub use classify::{
     GAIA_VOUCHER_HEADER,
 };
 pub use client::{
-    host_is_api, host_is_signed, ClientOptions, CookieEntry, HttpClient, ProxyMode,
-    CONNECT_TIMEOUT, DEFAULT_API_HOSTS, DEFAULT_REFERER, DEFAULT_SIGNED_HOSTS, DEFAULT_UA,
-    READ_TIMEOUT,
+    host_is_api, host_is_signed, ClientOptions, CookieEntry, GetMetaOptions, HttpClient, HttpMeta,
+    ProxyMode, CONNECT_TIMEOUT, DEFAULT_API_HOSTS, DEFAULT_REFERER, DEFAULT_SIGNED_HOSTS,
+    DEFAULT_UA, READ_TIMEOUT,
 };
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use guard::{BreakerState, CircuitBreaker, NoopBreaker, NoopRateLimiter, RateLimiter};

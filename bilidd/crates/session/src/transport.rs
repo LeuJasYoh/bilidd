@@ -3,12 +3,16 @@
 //! 为什么再包一层而不是直接用 net::HttpClient：
 //!
 //! 1. **登录需要看原始响应头**：扫码/刷新成功的凭证在 **Set-Cookie** 里，而 net 的
-//!    稳定 API 只提供 JSON 文本。本层用 net 暴露的 `HttpClient::inner()` 发请求，
-//!    把 Set-Cookie 原文随体一起带回（cookie jar 仍由 net 的共享 jar 自动维护，
-//!    请求经过同一个 Client，UA/Referer/代理/超时/cookie 行为不变）。
-//!    注意：`inner()` 直发会**绕过 net 的 WBI 签名门禁**——登录主链路（passport
-//!    扫码/nav/correspond）本就不需要 WBI 签名（M0 A1/A5/B2 实测），需要签名的
-//!    API 请求仍走 net::HttpClient::get/get_json。
+//!    稳定文本 API 只给 body。本层走 net 的**门禁元数据入口**
+//!    `HttpClient::get_with_meta` / `HttpClient::post_form_with_meta`，拿回
+//!    status + headers + body（Set-Cookie 原文随体带回；cookie jar 仍由 net 的
+//!    共享 jar 自动维护，UA/Referer/代理/超时/cookie 行为不变）。
+//!    登录主链路（passport 扫码/nav/correspond）本就不需要 WBI 签名（M0 A1/A5/B2
+//!    实测），因此统一用 `GetMetaOptions::unsigned()` **显式不签名**——nav 与 wbi
+//!    同落在 api.bilibili.com，不签必须由调用方显式表达，不能依赖 host 门禁；
+//!    限速令牌桶 + 四信号熔断门禁照旧生效（不再用 inner() 裸发绕门禁）。
+//!    非 2xx 用 `raw_status()` 原样带回（刷新链要看 correspond 404 状态码）；
+//!    风控信号（412/gaia/风控 code）是门禁语义，由 net 统一报 ReResolve。
 //! 2. **离线可测试**：登录编排只依赖本 trait；单元测试用脚本桩注入响应，
 //!    按纪律**绝不发真实 B站请求**。生产实现是唯一碰网络的边缘。
 //! 3. cookie 安装/快照抽象出来，让“粘贴登录回放/校验失败回滚”可被桩观察。
@@ -21,7 +25,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use contract::{Error, Result};
-use net::{CookieEntry, HttpClient};
+use net::{CookieEntry, GetMetaOptions, HttpClient, HttpMeta};
 
 /// 装箱的异步 Future（trait 对象友好的 async 接口）。
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -113,25 +117,21 @@ impl NetSessionHttp {
     }
 }
 
-/// 读响应体/状态/Set-Cookie（两处调用共用逻辑的落点；reqwest 类型不外泄）。
-async fn read_response(response: reqwest::Response) -> Result<HttpReply> {
-    let status = response.status().as_u16();
-    let set_cookies = response
-        .headers()
+/// net 门禁元数据 → 会话层响应视图：状态 + 全部 Set-Cookie 原文 + body
+///（reqwest 类型不外泄；两处 HTTP 调用共用这一处映射）。
+fn reply_from_meta(meta: HttpMeta) -> HttpReply {
+    let set_cookies = meta
+        .headers
         .get_all("set-cookie")
         .iter()
         .filter_map(|value| value.to_str().ok())
         .map(str::to_owned)
         .collect();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| net::classify::from_transport(&e))?;
-    Ok(HttpReply {
-        status,
-        body,
+    HttpReply {
+        status: meta.status,
+        body: meta.body,
         set_cookies,
-    })
+    }
 }
 
 impl SessionHttp for NetSessionHttp {
@@ -141,15 +141,11 @@ impl SessionHttp for NetSessionHttp {
         params: &'a [(String, String)],
     ) -> BoxFuture<'a, Result<HttpReply>> {
         Box::pin(async move {
-            let mut request = self.client.inner().get(url);
-            if !params.is_empty() {
-                request = request.query(params);
-            }
-            let response = request
-                .send()
-                .await
-                .map_err(|e| net::classify::from_transport(&e))?;
-            read_response(response).await
+            let meta = self
+                .client
+                .get_with_meta(url, params, GetMetaOptions::unsigned().raw_status())
+                .await?;
+            Ok(reply_from_meta(meta))
         })
     }
 
@@ -159,15 +155,11 @@ impl SessionHttp for NetSessionHttp {
         form: &'a [(String, String)],
     ) -> BoxFuture<'a, Result<HttpReply>> {
         Box::pin(async move {
-            let response = self
+            let meta = self
                 .client
-                .inner()
-                .post(url)
-                .form(form)
-                .send()
-                .await
-                .map_err(|e| net::classify::from_transport(&e))?;
-            read_response(response).await
+                .post_form_with_meta(url, form, GetMetaOptions::unsigned().raw_status())
+                .await?;
+            Ok(reply_from_meta(meta))
         })
     }
 
@@ -224,5 +216,30 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind, contract::ErrorKind::ReResolve);
         assert!(err.message.contains("风控"));
+    }
+
+    #[test]
+    fn reply_from_meta_keeps_status_and_set_cookies() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        headers.append("set-cookie", HeaderValue::from_static("SESSDATA=a; Path=/"));
+        headers.append("set-cookie", HeaderValue::from_static("bili_jct=b; Path=/"));
+        let reply = reply_from_meta(HttpMeta {
+            status: 404,
+            headers,
+            body: "nope".to_owned(),
+        });
+        // 状态码不被本层吞掉（刷新链要看 correspond 404）。
+        assert_eq!(reply.status, 404);
+        assert!(!reply.is_success());
+        assert_eq!(reply.body, "nope");
+        // 多条 Set-Cookie 原文全部带回（凭证收割）。
+        assert_eq!(
+            reply.set_cookies,
+            vec![
+                "SESSDATA=a; Path=/".to_owned(),
+                "bili_jct=b; Path=/".to_owned()
+            ]
+        );
     }
 }

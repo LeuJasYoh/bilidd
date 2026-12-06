@@ -200,7 +200,7 @@ npx.cmd -y modern-web-guidance@latest retrieve "sortable-table,responsive-table,
 | IPC/事件节流 | 无专门篇 | 用 rAF 合并 + `schedule-tasks-by-priority`（低优先后台任务）；配合 ui-logic 已格式化字符串减少前端计算 |
 | 应用菜单栏（若做 File/View） | `app-menus.md` 有（Web 内菜单栏） | 桌面应用优先 Tauri 原生菜单；Web 内做时查 app-menus + menu |
 
-## 8. 对 `design/GUI设计.md` 的修正 / 补充建议（有证据）
+## 8. 对 `docs/GUI设计.md` 的修正 / 补充建议（有证据）
 
 1. **§5 "侧边栏或顶部标签"** → 用 `<nav>` + 链接 + `aria-current="page"`，**不要**用 WAI-ARIA tabs 做页面导航（`tabs.md` 明令）；tabs 仅用于同页面板。
 2. **§6 主题令牌** → 令牌值建议直接存"浅/深一对"，前端用 `light-dark()` 消费；补 `<meta name="color-scheme">` 防 FOUC；主题偏好仍存 Rust prefs，但通过 Tauri `initialization_script` 首帧注入，避免异步 invoke 造成的闪白（`dark-mode-toggle.md`）。
@@ -220,10 +220,10 @@ npx.cmd -y modern-web-guidance@latest retrieve "sortable-table,responsive-table,
 - 表格：`guides/ui-behaviors/sortable-table.md`（MANDATORY 表头按钮/aria-sort/moveBefore/Collator/DON'T）；`guides/ui-behaviors/dynamic-sort.md`（moveBefore、match-element、announce once、大表跳过动画）；`guides/ui-atoms/responsive-table.md`（`@container`、sticky、堆叠）。
 - 进度：`guides/ui-components/progress.md`（`<progress>`、appearance:none、不抢焦点、用 role=status 播报完成）。
 - 表单：`guides/forms/forms.md`（结构/标签/决策矩阵/autocomplete）；`guides/forms/ime-safe-enter-submit.md`（isComposing + keyCode 229 + requestSubmit）；`guides/forms/validate-input-after-interaction.md`（:user-invalid/:user-valid/aria-describedby）；`guides/forms/select-menu-interaction.md`；`guides/forms/branded-select-styling.md`（appearance: base-select）。
-- 主题：`guides/visual-design/dark-mode.md`（meta/color-scheme/light-dark/token 对）；`guides/ui-components/dark-mode-toggle.md`（三态数据模型、`:has(> head > meta)` 映射、FOUC 内联脚本、storage 同步）；`guides/ui-atoms/component-specific-light-dark-theme.md`（二维码卡片强制浅色）。
+- 主题：`guides/visual-docs/dark-mode.md`（meta/color-scheme/light-dark/token 对）；`guides/ui-components/dark-mode-toggle.md`（三态数据模型、`:has(> head > meta)` 映射、FOUC 内联脚本、storage 同步）；`guides/ui-atoms/component-specific-light-dark-theme.md`（二维码卡片强制浅色）。
 - 无障碍：`guides/accessibility/accessibility.md`（:326-349 焦点/目标尺寸；:494-526 live region 紧急度表/去抖/单例；:540-556 原生 dialog）；`accessible-error-announcement.md`；`accessible-generated-content.md`（不用 CSS content 传达信息）。
 - 动效：`guides/ui-behaviors/motion.md`；`guides/ui-behaviors/animate-to-from-top-layer.md`（overlay/allow-discrete/@starting-style）；`guides/ui-behaviors/same-document-transitions.md`（startViewTransition + focus 路由）。
 - 通知：`guides/ui-components/persistent-toast-notifications.md`（popover=manual、容器 region、焦点暂停、模态不弹）。
 - 性能/安全：`guides/performance/defer-rendering-heavy-content.md`（content-visibility + contain-intrinsic-size、首屏禁用）；`guides/performance/schedule-tasks-by-priority.md`；`guides/security/sanitize-untrusted-html.md`（setHTML/Sanitizer/DOMPurify 条件加载）；`guides/security/validate-origins.md`；`guides/js/js.md`（replaceChildren/moveBefore/structuredClone）。
-- 视觉/对比：`guides/visual-design/color.md`（4.5:1/3:1、非颜色表意、forced-colors、color-mix 生成深浅）；`guides/ui-atoms/single-line-overflow.md`（省略号+完整文本）。
+- 视觉/对比：`guides/visual-docs/color.md`（4.5:1/3:1、非颜色表意、forced-colors、color-mix 生成深浅）；`guides/ui-atoms/single-line-overflow.md`（省略号+完整文本）。
 - 实测记录：search 命中（dialog / sortable data table / progress bar / dark mode toggle / toast notification / view transition navigation / validate form input / enter submit ime / custom select styling / defer rendering heavy content / accessibility audit / switch control toggle / forced colors contrast / screen reader announcement error）；retrieve "dialog" 落盘 13.0 KB/241 行；guides 共 214 篇 30037 行、17 类。

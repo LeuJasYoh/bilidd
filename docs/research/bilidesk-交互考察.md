@@ -1,6 +1,6 @@
 # BiliDesk 产品形态与交互考察（bilidd GUI 参考）
 
-> 考察对象：`D:\Projects\BiliDDown\BiliDesk`（WPF/.NET 10/LibVLC 的第三方 B 站 Windows 桌面客户端）。
+> 考察对象：`D:\Projects\BiliDDown\references\BiliDesk`（WPF/.NET 10/LibVLC 的第三方 B 站 Windows 桌面客户端）。
 > 方式：只读浏览 README/Views/ViewModels/Services/Helpers/Themes，未修改参考项目任何文件。
 > 定位差异：**BiliDesk 是"浏览+播放"客户端，下载只是它的一个附带动作**；bilidd 是**下载器**。所以下文对播放/弹幕/动态/直播类页面只记取舍，重点在登录、下载、任务、列表、设置。
 

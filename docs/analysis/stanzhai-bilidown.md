@@ -1,6 +1,6 @@
 # stanzhai/bilidown（Rust 重写版）代码分析报告
 
-> 分析对象：`D:\Projects\BiliDDown\stanzhai-bilidown`（stanzhai/bilidown，Bili23-Downloader 的 Rust 社区重写版，v2.21.0，GPL-3.0）
+> 分析对象：`D:\Projects\BiliDDown\references\stanzhai-bilidown`（stanzhai/bilidown，Bili23-Downloader 的 Rust 社区重写版，v2.21.0，GPL-3.0）
 > 分析方式：纯静态只读代码阅读。所有引用为「相对项目根目录路径:行号」。标注「待确认」的条目是代码中未找到实现/接线、或行为无法仅凭静态阅读断言的地方。
 > 重要背景：本项目是 Python 版 Bili23-Downloader 的**逐行为对齐移植**（几乎每个模块头注释都标明对应的 Python 源文件），且承诺用户数据（config.json + 三个 SQLite 库）与 Python 版无缝互读（README.md:26、docs/adr/0001-rust-gpui-kit-rewrite.md:20-24）。因此代码中大量「Python 如何如何」的注释本身就是协议行为的一手描述。同时重写仍在进行中：**部分能力在内核 crate 已完整实现并测试，但 app 层尚未接线**（代理、限速、匿名凭证自动供给链等，详见各节「坑」与文末待确认清单）。
 

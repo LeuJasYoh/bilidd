@@ -1,7 +1,7 @@
 # bilidd GUI 验收报告（P4，2026-12-06，lead）
 
 > 范围：Tauri 2 + Vue 3 + TS + Naive UI GUI（G1 脚手架→G2 ui-logic→G3 后端 bridge→G3b/G3c 选流偏好→G4 前端真 IPC→G4b 补全→G5a 验收基建→G5b a11y+真实验收）。
-> 内核 driver 复用 M3（906 测试基线），GUI 只做事件订阅+命令调用。设计见 [GUI设计.md](GUI设计.md)，四份参考考察见 design/research/。
+> 内核 driver 复用 M3（906 测试基线），GUI 只做事件订阅+命令调用。设计见 [GUI设计.md](GUI设计.md)，四份参考考察见 docs/research/。
 > 结论：**GUI v1 功能与界面验收通过**——真后端全链路（登录恢复→真解析→真下载→ffmpeg 合并→交付）实测成功，界面自动化像素自比 0 差，axe critical/serious 清零，不打扰桌面。
 
 ## 1. 测试基线

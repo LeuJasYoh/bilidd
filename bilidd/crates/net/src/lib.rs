@@ -39,7 +39,7 @@
 //!   签名/分类/候选/探测编排全部用注入时钟、脚本化结果与参考向量离线覆盖。
 //! - 许可证：stanzhai-bilidown 为 GPL-3.0，**只借设计不抄代码**（本 crate 全部自研实现，
 //!   镜像列表/黑名单等事实数据除外）；yt-dlp 为 Unlicense 公有领域，可借鉴复用。
-//! - 设计决策依据：design/设计草案.md D2/D3/D7/D9 与 M0 验证报告修订节。
+//! - 设计决策依据：docs/设计草案.md D2/D3/D7/D9 与 M0 验证报告修订节。
 
 pub mod breaker;
 pub mod cdn;

@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Self-test for e2e-tools/proxy.py: HTTPS CONNECT tunnel + concurrent requests.
+    Self-test for bilidd/scripts/e2e-tools/proxy.py: HTTPS CONNECT tunnel + concurrent requests.
 
 .DESCRIPTION
     Starts proxy.py on a random loopback port (--port 0), then:
@@ -13,10 +13,10 @@
     stopped and temp files removed in a finally block. proxy.log is kept.
 
 .EXAMPLE
-    pwsh -NoProfile -File ./e2e-tools/selftest.ps1
+    pwsh -NoProfile -File ./bilidd/scripts/e2e-tools/selftest.ps1
 
 .EXAMPLE
-    pwsh -NoProfile -File ./e2e-tools/selftest.ps1 -Python C:/path/to/python.exe
+    pwsh -NoProfile -File ./bilidd/scripts/e2e-tools/selftest.ps1 -Python C:/path/to/python.exe
 #>
 [CmdletBinding()]
 param(

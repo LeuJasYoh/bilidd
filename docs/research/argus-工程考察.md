@@ -1,6 +1,6 @@
 # Argus 工程做法考察（供 bilidd Tauri 2 GUI 参考）
 
-> 考察对象：`D:\Projects\BiliDDown\Argus`（Rust + GPUI Kit 的 Windows 任务管理器，AGPL-3.0-or-later）。
+> 考察对象：`D:\Projects\BiliDDown\references\Argus`（Rust + GPUI Kit 的 Windows 任务管理器，AGPL-3.0-or-later）。
 > 纪律：全程只读（read/grep/目录列举），未修改 Argus 任何文件；本报告只写做法与适配结论，不拷贝其代码。bilidd 实现一律自己写；安装器模板从 Tauri 上游（MIT/Apache-2.0）派生，不抄 Argus 的 AGPL NSIS 脚本。
 > 依据：Argus 自身文档与源码（下面每条给出文件/行号），以及 Tauri 2 官方测试/窗口文档（文末链接）。GUI设计.md 的初版假设在 §8 逐条修正。
 
@@ -166,13 +166,13 @@ scripts/gen-theme.mjs                      # 读 JSON → 生成上面两个 + -
 
 ### 3.1 Argus 的做法
 
-- **标题栏 48px**（`resources/theme.json` 的 `layout.toolbarHeight:48`；`docs/design/window.md`「标题栏与窗口按钮」）。按作用范围分三段：标题栏只放标识、当前页搜索框、窗口按钮；页面栏放页面控件与"更多操作"；状态栏放暂停/刷新频率与版本徽章。理由是按钮全堆标题栏会切碎拖动区、窄窗还要换行（`docs/design/window.md`）。
+- **标题栏 48px**（`resources/theme.json` 的 `layout.toolbarHeight:48`；`docs/docs/window.md`「标题栏与窗口按钮」）。按作用范围分三段：标题栏只放标识、当前页搜索框、窗口按钮；页面栏放页面控件与"更多操作"；状态栏放暂停/刷新频率与版本徽章。理由是按钮全堆标题栏会切碎拖动区、窄窗还要换行（`docs/docs/window.md`）。
 - 搜索框占窗口宽 **30%**，下限为占位文字宽、上限 `searchWidth:480`（`layout.rs:45-47`、`1461-1475`）。
 - **窗口按钮** 46×32，贴右上角；最小化/最大化/关闭注册为**原生按钮区域**（`WindowControlArea`），系统命中，最大化保留 Windows 11 snap layouts；"置顶"是客户区普通控件（`src-gpui/src/frontend/caption.rs:1-26`）。窄于 `46×4+96=280` 逻辑像素时隐藏置顶与图标、标题缩写（`caption.rs:24-26`；`caption.rs` 的 `MIN_TITLE_WIDTH:96`）。
-- **拖动区域**：标题栏剩余部分 + 页面栏标签与控件之间的空白（≥16px）注册拖动区，双击最大化（`docs/design/window.md`）。
-- **页面栏紧凑级别**（`src-gpui/src/frontend/layout.rs`）：常量 `FOLD=1`（带文字的选项收成下拉）、`ICONS=2`（顶部导航标签只显示图标）、`OWN_ROW=3`（页面控件移到下一行，最后才让标签换行）。判定不按窗口宽度，而按**页面栏实际可用空间**（`fit_toolbar`，`layout.rs:1477-1567`：比较控件实际右边界与可用宽度，逐帧学"这一级需要多少空间"；每个页面×字号×语言×导航位置记住学到的宽度，回来直接选级别；未测出的帧不呈现，避免控件先出现再跳走——`docs/architecture/frontend.md`「窄窗口的布局」）。工具条高度不足 280 时顶部导航保持单行、可水平滚动（`docs/design/window.md`）。
-- **导航**：侧栏可拖宽（`NAV_MIN_WIDTH..NAV_MAX_WIDTH`），最窄收成 48px rail（`layout.rs:14-21`）；页面宽度不足 160（`MIN_PAGE_CONTENT_WIDTH`）时**临时**把导航移到顶部，窗口恢复后回到保存的位置与宽度；侧栏与至少 160px 页面无法并存时同理（`layout.rs:129-158`、`docs/design/window.md`）。
-- **最小客户区 309×312**（`app.json`），默认 1000×680；Windows 计算最小跟踪尺寸时加边框；隐藏启动时按 DPI 校准并保留桌面焦点；窗口位置/最大化状态存偏好文件的独立 `window` 键（`crates/argus-app/src/preferences.rs:1-3` 的 `{"values":…,"window":placement}`），恢复时按可用区域夹取（`docs/design/window.md`「窗口尺寸与恢复」）。
+- **拖动区域**：标题栏剩余部分 + 页面栏标签与控件之间的空白（≥16px）注册拖动区，双击最大化（`docs/docs/window.md`）。
+- **页面栏紧凑级别**（`src-gpui/src/frontend/layout.rs`）：常量 `FOLD=1`（带文字的选项收成下拉）、`ICONS=2`（顶部导航标签只显示图标）、`OWN_ROW=3`（页面控件移到下一行，最后才让标签换行）。判定不按窗口宽度，而按**页面栏实际可用空间**（`fit_toolbar`，`layout.rs:1477-1567`：比较控件实际右边界与可用宽度，逐帧学"这一级需要多少空间"；每个页面×字号×语言×导航位置记住学到的宽度，回来直接选级别；未测出的帧不呈现，避免控件先出现再跳走——`docs/architecture/frontend.md`「窄窗口的布局」）。工具条高度不足 280 时顶部导航保持单行、可水平滚动（`docs/docs/window.md`）。
+- **导航**：侧栏可拖宽（`NAV_MIN_WIDTH..NAV_MAX_WIDTH`），最窄收成 48px rail（`layout.rs:14-21`）；页面宽度不足 160（`MIN_PAGE_CONTENT_WIDTH`）时**临时**把导航移到顶部，窗口恢复后回到保存的位置与宽度；侧栏与至少 160px 页面无法并存时同理（`layout.rs:129-158`、`docs/docs/window.md`）。
+- **最小客户区 309×312**（`app.json`），默认 1000×680；Windows 计算最小跟踪尺寸时加边框；隐藏启动时按 DPI 校准并保留桌面焦点；窗口位置/最大化状态存偏好文件的独立 `window` 键（`crates/argus-app/src/preferences.rs:1-3` 的 `{"values":…,"window":placement}`），恢复时按可用区域夹取（`docs/docs/window.md`「窗口尺寸与恢复」）。
 - **状态栏**：暂停/刷新频率在状态栏右侧，更新提示用版本徽章；采样只重绘内容变化的区域（`docs/architecture/frontend.md`「采样后的重建范围」）。
 
 ### 3.2 bilidd 该怎么适配
@@ -231,10 +231,10 @@ scripts/gen-theme.mjs                      # 读 JSON → 生成上面两个 + -
 - **排序期间行位置不动、数值继续刷新**：`src-gpui/src/frontend/tables/rows.rs:15-41` 定义 `HOLD_ORDER = "holdOrderOnHover"`（默认 `true`）：指针在表格上，或**任何菜单/对话框打开**时 `holds_order()` 为真。重建行时（`rows.rs:123-150`）按旧行 key 建 index map，新行沿用旧 index 排序，找不到的新行取"前一个已知行的 index + 1e-6"，于是新行留在所属分组里而不是掉到末尾；排序键/数值本身是刚重建的新值——**位置冻结、内容刷新**。
 - **指针停在菜单不算离开**：`src-gpui/src/frontend/tables/view.rs:635-651` 的悬停处理里，若指针移出表格时菜单/对话框正打开，只收起提示、不结束 hold；真正的"离开"由覆盖整表且不拦截事件的 `leave_watch`（`view.rs:666-694`）在指针移出列表或窗口时触发；`pointer_left_table` 只在没有菜单/对话框时重排（`rows.rs:29-41`）。
 - **排序比较器语义**（`crates/argus-view-logic/src/model/process_rows.rs:69-99`）：文本列按排序键（区域语言、忽略大小写/重音、数字按数值）比较；数字按**显示精度**比较；缺失读数无论升降序都排最后；同值时按名字升序兜底（即使主序是降序）。排序枚举随表定义（`src-gpui/AGENTS.md`「让列表多按一列排序」：加进列枚举 + 给出比较值，不写字符串比较）。
-- **悬停提示**：指针停在同一行 250ms 后表格才重建一次让该行报告提示；提示本身在指针进入 500ms 后显示；快速划过不触发重建（`docs/architecture/frontend.md`「悬停提示」、`tips.rs:25`）。**菜单/子菜单关闭时直接消失，不做退出动画**（`docs/design/window.md`「浮层与投影」）。
+- **悬停提示**：指针停在同一行 250ms 后表格才重建一次让该行报告提示；提示本身在指针进入 500ms 后显示；快速划过不触发重建（`docs/architecture/frontend.md`「悬停提示」、`tips.rs:25`）。**菜单/子菜单关闭时直接消失，不做退出动画**（`docs/docs/window.md`「浮层与投影」）。
 - **偏好只存非默认**：见 §1；界面动效用 `Option<bool>` 保存——`None` 表示"跟随系统"，只有用户显式开/关才落盘（`charts.rs:1911-1927`、`pages.rs:577-602`）。默认值改动不写迁移（AGENTS.md「约定」）。
 - **文案走 locales**：9 种语言、每语言 19 个命名空间 JSON（`locales/<tag>/*.json`），zh-CN 为源；`catalog::register` 用 `include_str!` 嵌入（`crates/argus-view-logic/src/catalog.rs:1-43`）；查找顺序当前语言→英文→源文案→键名；安装器文案在 `installer.json` 由 `scripts/lib/installer-locales.mjs` 生成 NSIS `LangString`。测试不断言具体文案、`pnpm i18n` 校验键/占位符/复数/术语。
-- 其它落点：全界面等宽数字（`tnum`）避免刷新时横向跳动；菜单/下拉/提示用背景+边框区分层级、统一关投影（`docs/design/window.md`）；`docs/architecture/frontend.md` 给了停止排序时机、行重建后多选 `retain`、`NativeTable::echo` 防误判单击等细节。
+- 其它落点：全界面等宽数字（`tnum`）避免刷新时横向跳动；菜单/下拉/提示用背景+边框区分层级、统一关投影（`docs/docs/window.md`）；`docs/architecture/frontend.md` 给了停止排序时机、行重建后多选 `retain`、`NativeTable::echo` 防误判单击等细节。
 
 ### 4.2 bilidd 该怎么适配
 
@@ -415,10 +415,10 @@ html[data-motion="off"] { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slo
 - 纯逻辑 crate：`crates/argus-view-logic/src/{lib,columns,selection,visibility,views,page,prefs,collation,units,value_format}.rs`、`Cargo.toml`；界面转发：`src-gpui/src/frontend/{model,columns,prefs,units}.rs`；跨平台门控：`scripts/lib/verify.mjs:16-18`；模块环基线：`scripts/module-cycles.json`。
 - 设置/偏好：`crates/argus-app/src/settings/store.rs:180-200`（剔默认）、`settings.rs:1-10`；`crates/argus-app/src/preferences.rs:1-3,59`（值与窗口分键）。
 - 令牌：`resources/theme.json`、`resources/motion.json`、`resources/app.json`；消费 `src-gpui/src/frontend/theme.rs:88-97,104-205,206-297,329-334,353-427,428,604-612`、`frontend/motion.rs:77-103`、`crates/argus-app/src/config.rs:75`、`src-gpui/src/lib.rs:107`、`src-gpui/src/frontend.rs:826-829`。
-- 骨架：`docs/design/window.md`（标题栏/页面栏紧凑/最小尺寸/浮层）、`docs/architecture/frontend.md`（缩放排版/窄窗口/状态栏/提示）、`src-gpui/src/frontend/{caption,layout}.rs`（48/46×32/搜索 30%/紧凑级/侧栏）、`resources/app.json` 窗口值。
+- 骨架：`docs/docs/window.md`（标题栏/页面栏紧凑/最小尺寸/浮层）、`docs/architecture/frontend.md`（缩放排版/窄窗口/状态栏/提示）、`src-gpui/src/frontend/{caption,layout}.rs`（48/46×32/搜索 30%/紧凑级/侧栏）、`resources/app.json` 窗口值。
 - 列表：`src-gpui/src/frontend/tables/rows.rs:15-41,123-150`、`tables/view.rs:635-694`、`crates/argus-view-logic/src/model/process_rows.rs:69-99`、`docs/architecture/frontend.md`（悬停提示/菜单/偏好键表）。
 - 验收：`tools/window-probe/{AGENTS.md,src/windows.rs,src/main.rs}`、`scripts/{ui-shots,ui-steps,compare-shots,ui-smoke}.mjs`、`scripts/lib/{owned-test,window-probe,capture-pixels,verify}.mjs`、`tools/window-probe/{steps,fixtures,known-failures.json}`、`docs/development/gpui/{verification,probe,test-controls}.md`、`scripts/lib/verify.mjs:26-95,202-213`。
-- 动效/可访问性：`src-gpui/src/shell.rs:215-226`、`src-gpui/src/frontend/charts.rs:1911-1927`、`pages.rs:577-602`、`docs/guide/settings/animation.md`、`docs/architecture/frontend.md#对话框与输入`、`docs/design/window.md`、`src-gpui/AGENTS.md`。
+- 动效/可访问性：`src-gpui/src/shell.rs:215-226`、`src-gpui/src/frontend/charts.rs:1911-1927`、`pages.rs:577-602`、`docs/guide/settings/animation.md`、`docs/architecture/frontend.md#对话框与输入`、`docs/docs/window.md`、`src-gpui/AGENTS.md`。
 - 安装器：`packaging/windows/{installer-template,installer-ui,installer-hooks}.nsh/nsi`、`scripts/bundle.mjs:120-140`、`scripts/lib/installer-locales.mjs`、`locales/<tag>/installer.json`、`packaging/AGENTS.md`。
 - Tauri 参考（外部）：WebDriver 测试 https://v2.tauri.app/develop/tests/webdriver/ ；WebdriverIO Tauri service https://webdriver.io/docs/desktop-testing/tauri/ ；自定义标题栏 https://v2.tauri.app/learn/window-customization/ ；snap layouts 问题与插件（`tauri-plugin-frame`/`tauri-plugin-snap-layout` 的 crate 文档）；WebView2 `CapturePreview`/`data_directory` 说明（Tauri/wry 讨论与 Windows 组件文档）。
 

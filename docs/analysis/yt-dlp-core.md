@@ -1,6 +1,6 @@
 # yt-dlp 通用下载引擎架构精读（供 bilidd 借鉴）
 
-> 阅读对象：`D:\Projects\BiliDDown\yt-dlp\yt_dlp\`（yt-dlp **2026.11.23**，RELEASE_GIT_HEAD `696c0673e9e06bf50514a11e6796644771ce330e`，见 `yt_dlp/version.py:3-5`）
+> 阅读对象：`D:\Projects\BiliDDown\references\yt-dlp\yt_dlp\`（yt-dlp **2026.11.23**，RELEASE_GIT_HEAD `696c0673e9e06bf50514a11e6796644771ce330e`，见 `yt_dlp/version.py:3-5`）
 > 方法：纯静态只读（read/grep/glob），**未运行 yt-dlp、未联网、未改 yt-dlp**。行号以本仓库当前快照为准，升级后可能漂移。
 > 精读文件：`downloader/http.py`、`downloader/fragment.py`、`downloader/dash.py`、`downloader/common.py`、`YoutubeDL.py`（格式选择相关段）、`cookies.py`、`postprocessor/ffmpeg.py`。
 > 旁证文件：`downloader/__init__.py`、`downloader/hls.py`、`downloader/external.py`、`postprocessor/common.py`、`postprocessor/embedthumbnail.py`、`utils/_utils.py`、`utils/progress.py`、`networking/*`、`options.py`、`__init__.py`。
@@ -485,7 +485,7 @@ yt-dlp 的下载引擎是 **"同步模板方法 + 文件名即状态 + 统一重
 
 ## 三、对 bilidd 的借鉴专节（对照 D8 / D9 / D10）
 
-> 对照基准：`design/设计草案.md:107-119`；bilidd 现状只有 protocol crate（如 `bilidd/crates/protocol/src/quality.rs` 的 qn/codecid 表），engine/mux/session 尚未实现，因此以下全部是"落地前的设计建议"。
+> 对照基准：`docs/设计草案.md:107-119`；bilidd 现状只有 protocol crate（如 `bilidd/crates/protocol/src/quality.rs` 的 qn/codecid 表），engine/mux/session 尚未实现，因此以下全部是"落地前的设计建议"。
 
 ### 3.0 总评
 

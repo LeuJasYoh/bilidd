@@ -1,0 +1,28 @@
+{
+  "about": {
+    "title": "封面根因诊断",
+    "why": "区分 cover_url 后端为空 vs CSP 拦截：直接 invoke resolve_preview 取 cover_url 并手动 Image 加载。"
+  },
+  "window": [
+    1024,
+    768
+  ],
+  "run": {
+    "settings": {
+      "theme": "light",
+      "motion": "off"
+    }
+  },
+  "steps": [
+    {
+      "eval": "var r = await window.__TAURI_INTERNALS__.invoke('resolve_preview',{input:'BV1Mr1ezGEva'}); var url=r.cover_url; if(!url) return {cover_url:null, verdict:'backend-null'}; var res = await new Promise(function(resolve){ var im=new Image(); im.onload=function(){resolve({loaded:true,w:im.naturalWidth});}; im.onerror=function(){resolve({loaded:false,err:'onerror'});}; im.referrerPolicy='no-referrer'; im.src=url; setTimeout(function(){resolve({loaded:false,err:'timeout'});},6000); }); return {cover_url:url.slice(0,90), load:res};"
+    },
+    {
+      "expect": {
+        "lastEval.cover_url": {
+          "$notEmpty": true
+        }
+      }
+    }
+  ]
+}

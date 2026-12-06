@@ -1,0 +1,45 @@
+{
+  "about": {
+    "title": "已完成表显示视频标题（答疑：完成任务在已完成表）",
+    "why": "lead 答疑截图：真完成任务的标题在「已完成」表，进行中表完成后为空。"
+  },
+  "window": [
+    1024,
+    768
+  ],
+  "run": {
+    "settings": {
+      "theme": "light",
+      "motion": "off"
+    }
+  },
+  "steps": [
+    {
+      "control": {
+        "page": "tasks"
+      },
+      "settle": true
+    },
+    {
+      "note": "切到已完成表",
+      "control": {
+        "js": "var btns=[...document.querySelectorAll('.tasks-toolbar .n-button')]; var t=btns.find(function(b){return b.textContent.trim().includes('已完成');}); if(!t) throw new Error('无已完成表按钮'); t.click(); return true;"
+      },
+      "wait": 800,
+      "settle": true
+    },
+    {
+      "eval": "var rows=[...document.querySelectorAll('.tasks-page .n-data-table-tr, .tasks-page tbody tr')]; var titles=[...document.querySelectorAll('.tasks-page .task-title')].map(function(e){return e.textContent.trim();}); return { rowCount: rows.length, titles: titles };"
+    },
+    {
+      "expect": {
+        "lastEval.titles.0": {
+          "$contains": "我乘着风飞过来"
+        }
+      }
+    },
+    {
+      "capture": "completed-tab-title"
+    }
+  ]
+}

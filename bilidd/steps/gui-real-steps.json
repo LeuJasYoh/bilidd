@@ -1,0 +1,128 @@
+{
+  "about": {
+    "title": "GUI 真实后端功能验收（登录恢复→真解析→真下载合并→任务完成→真列表）",
+    "why": "lead 受控低频真实 E2E：--live 真 DriverBackend（非夹具），e2e-data 凭证副本，验证 GUI→IPC→driver→真实网络全链路。小视频 qn16≈8MB，象棋收藏夹 11 项只解析不下载。"
+  },
+  "window": [
+    1024,
+    768
+  ],
+  "run": {
+    "settings": {
+      "theme": "light",
+      "motion": "off"
+    }
+  },
+  "steps": [
+    {
+      "note": "登录态恢复（真凭证）",
+      "eval": "return await window.__TAURI_INTERNALS__.invoke('login_status');"
+    },
+    {
+      "expect": {
+        "lastEval.logged_in": true,
+        "lastEval.mid": {
+          "$notEmpty": true
+        }
+      }
+    },
+    {
+      "note": "切下载页输入真实测试视频",
+      "control": {
+        "page": "download"
+      },
+      "settle": true
+    },
+    {
+      "control": {
+        "input": {
+          "selector": "#dl-input textarea",
+          "text": "https://www.bilibili.com/video/BV1Mr1ezGEva"
+        }
+      },
+      "wait": 200
+    },
+    {
+      "control": {
+        "click": ".download-page .parse-btn"
+      },
+      "wait": 2500,
+      "settle": true
+    },
+    {
+      "note": "真解析预览（真实标题/返回流）",
+      "eval": "return { title: document.querySelector('.download-page .preview-title')?.textContent.trim() ?? '', files: document.querySelectorAll('.download-page .files-list .file-row').length, error: document.querySelector('.download-page .field-error')?.textContent.trim() ?? '' };"
+    },
+    {
+      "expect": {
+        "lastEval.title": {
+          "$contains": "我乘着风飞过来"
+        },
+        "lastEval.files": {
+          "$min": 2
+        },
+        "lastEval.error": ""
+      }
+    },
+    {
+      "capture": "real-download-preview"
+    },
+    {
+      "note": "真下载入队（qn16 小视频，经 IPC download_start）",
+      "eval": "var r = await window.__TAURI_INTERNALS__.invoke('download_start', { request: { input: 'BV1Mr1ezGEva', opts: { qn: 16, out_dir: 'D:/Projects/BiliDDown/bilidd/dlcli/gui-real-out' } } }); window.__REAL_TASK__ = r.task_id; return r;"
+    },
+    {
+      "expect": {
+        "lastEval.task_id": {
+          "$notEmpty": true
+        }
+      }
+    },
+    {
+      "note": "等待真实下载+ffmpeg合并（25s）",
+      "control": {
+        "wait": 25000
+      }
+    },
+    {
+      "note": "查已完成表（真合并交付路径）",
+      "eval": "var r = await window.__TAURI_INTERNALS__.invoke('tasks_list', { completed: true }); var row = (r.rows||[]).find(function(x){ return x.task_id === window.__REAL_TASK__; }); return { found: !!row, status: row ? row.status : null, path: row ? row.path : null, title: row ? row.title : null, downloaded_text: row ? row.downloaded_text : null };"
+    },
+    {
+      "expect": {
+        "lastEval.found": true,
+        "lastEval.status": "Completed",
+        "lastEval.path": {
+          "$notEmpty": true
+        }
+      }
+    },
+    {
+      "note": "切任务页截图（真完成任务）",
+      "control": {
+        "page": "tasks"
+      },
+      "settle": true
+    },
+    {
+      "capture": "real-tasks-completed"
+    },
+    {
+      "note": "真列表解析（象棋收藏夹 11 项，只解析不下载，证 GUI 批量列表路径）",
+      "eval": "var r = await window.__TAURI_INTERNALS__.invoke('resolve_list', { input: 'https://space.bilibili.com/670463432/favlist?fid=4439082532' }); return { title: r.title, total: r.total, items: (r.items||[]).length, supported: r.supported };"
+    },
+    {
+      "expect": {
+        "lastEval.title": {
+          "$contains": "象棋"
+        },
+        "lastEval.items": {
+          "$min": 5
+        }
+      }
+    },
+    {
+      "capture": "real-list-resolved"
+    }
+  ]
+}

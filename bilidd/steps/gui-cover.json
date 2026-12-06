@@ -1,0 +1,60 @@
+{
+  "about": {
+    "title": "真封面加载验证（CSP 放行 B站图床后）",
+    "why": "lead 答疑：封面占位根因=CSP img-src 未放行 https 图床；修复后真封面应加载。"
+  },
+  "window": [
+    1024,
+    768
+  ],
+  "run": {
+    "settings": {
+      "theme": "light",
+      "motion": "off"
+    }
+  },
+  "steps": [
+    {
+      "control": {
+        "page": "download"
+      },
+      "settle": true
+    },
+    {
+      "control": {
+        "input": {
+          "selector": "#dl-input textarea",
+          "text": "https://www.bilibili.com/video/BV1Mr1ezGEva"
+        }
+      },
+      "wait": 200
+    },
+    {
+      "control": {
+        "click": ".download-page .parse-btn"
+      },
+      "wait": 3000,
+      "settle": true
+    },
+    {
+      "note": "等封面图解码",
+      "control": {
+        "wait": 1500
+      }
+    },
+    {
+      "eval": "var img=document.querySelector('.download-page .cover-img'); return { hasImg:!!img, src:img?img.src.slice(0,70):null, naturalWidth:img?img.naturalWidth:0, complete:img?img.complete:false, placeholder:!!document.querySelector('.download-page .cover .cover-icon, .download-page .cover svg') };"
+    },
+    {
+      "expect": {
+        "lastEval.hasImg": true,
+        "lastEval.naturalWidth": {
+          "$min": 1
+        }
+      }
+    },
+    {
+      "capture": "cover-loaded"
+    }
+  ]
+}

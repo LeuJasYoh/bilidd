@@ -1,7 +1,7 @@
 # bilidown（iuroc/bilidown）代码分析报告
 
 > B站下载项目前期技术调研 · 分析员：scout-go-gui · 日期：2026-12-05
-> 分析对象：D:\Projects\BiliDDown\bilidowndown（代码内版本号 v2.1.1，server/main.go:24）
+> 分析对象：D:\Projects\BiliDDown\references\bilidowndown（代码内版本号 v2.1.1，server/main.go:24）
 > 方法：纯静态只读分析（read/grep/glob 全量阅读 21 个 Go 文件与 22 个 TS 文件），未构建、未运行、未发出任何真实网络请求。
 > 引用约定：文件相对路径:行号，相对项目根目录 bilidowndown/。无法仅凭代码验证的行为标注「待确认」。
 > 文档情况：docs/ 目录仅含一张 UI 截图（docs/2024-11-05_090604.png），无接口文档；README.md 为主要文档，其中第 37 行明确「不支持也不建议 HTTP 代理」。

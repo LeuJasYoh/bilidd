@@ -90,7 +90,7 @@ bilidd/scripts/                # gen-theme/i18n-check/ui-run/compare-shots/verif
 
 ## 8. ffmpeg 永远自带（D7，2026-12-06 定稿）
 - 定位链简化为 **bundled（exe 同目录 bundle/）→ 系统 PATH（仅开发期回退）**；自定义路径/来源选择全产品面移除（mux locate / driver config / cli --ffmpeg / gui config 键 / 前端设置行与状态栏项）。
-- 开发期：`target/debug/bundle/` 放完整 ffmpeg 构建（当前共享版整目录 ≈252MB，含 dll）；install_root 空时自动取 current_exe parent。
+- 开发期：pinned 构建放 `bilidd/.dev-ffmpeg/`（gitignore，共享版整目录 ≈240MB 含 dll），`node scripts/dev-bundle.mjs` junction 到 `target/debug/bundle/`（清 target 重编后重跑）；install_root 空时自动取 current_exe parent。
 - P3 打包：bundle/ 随 portable zip 与 NSIS 安装包释放（**取 Tauri 上游 MIT/Apache 模板自写，不抄 Argus AGPL NSIS**），**无 ffmpeg 复选框页**；包体控制改用静态 LGPL 构建或裁剪 dll（avfilter/avdevice 非 copy 合并必需）；卸载清理 bundle/。
 - 许可证：捆绑 ffmpeg 按构建 LGPL/GPL 附许可与（GPL）源码声明；P3 处理。
 

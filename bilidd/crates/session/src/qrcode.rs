@@ -1,6 +1,6 @@
 //! 扫码登录协议：generate / poll 响应解析与状态映射（纯函数）。
 //!
-//! 协议要点（`design/M0-协议文档调研.md` §1，M0 B1 实测背书）：
+//! 协议要点（`docs/M0-协议文档调研.md` §1，M0 B1 实测背书）：
 //!
 //! - generate：GET qrcode/generate → `data.url`（二维码内容，交给 CLI 用 qrcode crate
 //!   渲染成图）+ `data.qrcode_key`（32 字符轮询凭据，180 秒有效）；

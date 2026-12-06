@@ -3,8 +3,8 @@
 > 任务：task-9 ｜ 分析员：scout-ytdlp-bili ｜ 日期：2026-12-05
 > 对象：`yt-dlp/yt_dlp/extractor/bilibili.py`（2670 行，28 个类），版本 **2026.11.23**（stable，git head `696c0673e9e06bf50514a11e6796644771ce330e`，yt_dlp/version.py:3-13）
 > 纪律执行：纯静态只读（read/grep/glob），未运行 yt-dlp、未向 B 站发任何请求、未改 yt-dlp 任何文件；唯一写入 = 本报告。
-> **引用约定**：`bilibili.py:N` = `yt_dlp/extractor/bilibili.py:N`（相对 yt-dlp 根目录）；其他文件给全相对路径。我方文档用工作区相对路径（design/…、analysis/…）。
-> 交叉验证基准：design/M0-协议验证报告.md（下称 M0）、design/画质与内容类型参数.md（下称画质文档）、design/M0-协议文档调研.md（下称文档调研）、analysis/综合对比报告.md。
+> **引用约定**：`bilibili.py:N` = `yt_dlp/extractor/bilibili.py:N`（相对 yt-dlp 根目录）；其他文件给全相对路径。我方文档用工作区相对路径（docs/…、docs/analysis/…）。
+> 交叉验证基准：docs/M0-协议验证报告.md（下称 M0）、docs/画质与内容类型参数.md（下称画质文档）、docs/M0-协议文档调研.md（下称文档调研）、docs/analysis/综合对比报告.md。
 
 ---
 
@@ -120,7 +120,7 @@
 | api.bilibili.tv/reply/web/{root,detail} | 国际版评论 | :2469,:2441 |
 | passport.bilibili.tv/x/intl/passport-login/web/{key,login/password} | 国际版密码登录（POST） | :2238,:2244 |
 
-**C. 与我方 13/40+ 接口面对照**（bilidowndown 13 个只读 GET、stanzhai 40+ 含 POST，见 analysis/综合对比报告.md:24,51；bilidowndown 清单见 analysis/bilidowndown.md §2.1）
+**C. 与我方 13/40+ 接口面对照**（bilidowndown 13 个只读 GET、stanzhai 40+ 含 POST，见 docs/analysis/综合对比报告.md:24,51；bilidowndown 清单见 docs/analysis/bilidowndown.md §2.1）
 
 - **规模**：yt-dlp 主站 24 API + 音频 4 + 直播 2 + 页面 6 类 ≈ **36 个接口面**，介于 bilidowndown(13) 与 stanzhai(40+) 之间；但**内容覆盖最广、认证面最窄**（零登录/零风控 POST/零设备凭证接口）。
 - **与 M0 实测端点重合**：nav ✓、wbi/playurl ✓（M0 A4/A4a/A4b/B2）；**yt-dlp 不调 /x/web-interface/view 或 wbi/view**（元数据走页 SSR，仅 wbi/view/detail 用于重定向）——与 bilidowndown 的 wbi/view 路线（M0 A5）不同源。
@@ -152,7 +152,7 @@ return params                                           # :167 w_rid 附在参�
 - **过滤 !'()*：是**（:162，只过滤 value 不过滤 key）。
 - **参数排序：是**（:163，Python 字符串字典序，ASCII key 下与 JS sort 等价）。
 - **MD5：是**（:166，hexdigest = 32 位小写**补零** hex；与 stanzhai 的"不补零 hex"语义不同，与我方一致）。
-- **编码：用 `+` 不是 `%20`**。`urllib.parse.urlencode` 未传 quote_via，默认 `quote_plus` → 空格编码为 `+`。发送路径同样：`_download_json(query=…)` → `update_url_query` → `urllib.parse.urlencode({…}, True)`（yt_dlp/utils/_utils.py:2620-2623、2628-2629），仍是 quote_plus。**签名串与实际请求串编码一致（都是 + 语义）**，与 stanzhai 相同（analysis/stanzhai-bilidown.md:161），与我方 M0 的 %20 决策（design/M0-协议验证报告.md:17）不同。
+- **编码：用 `+` 不是 `%20`**。`urllib.parse.urlencode` 未传 quote_via，默认 `quote_plus` → 空格编码为 `+`。发送路径同样：`_download_json(query=…)` → `update_url_query` → `urllib.parse.urlencode({…}, True)`（yt_dlp/utils/_utils.py:2620-2623、2628-2629），仍是 quote_plus。**签名串与实际请求串编码一致（都是 + 语义）**，与 stanzhai 相同（docs/analysis/stanzhai-bilidown.md:161），与我方 M0 的 %20 决策（docs/M0-协议验证报告.md:17）不同。
 - 精确差异分析：过滤 !'()* 之后，quote_plus 与 encodeURIComponent 的编码差异**只剩空格**（Python 3.7+ 两者都不编码 `~`；`!'()*` 已被过滤；其余非保留字节都是大写 %XX）。而 playurl 实际参数（bvid/cid/fnval/qn/dm_img_* 的 base64 去尾串/紧凑 JSON）**不含空格** → 两种语义在下载主链路产生**字节相同**的签名串。这与 M0:17 自己的记录（"服务端容忍度差异对无空格参数无影响"）吻合。
 - **对我方 %20 决策的裁定：不推翻，但推翻"%20 是唯一正确语义"的强断言。** M0 实测 %20 被接受（V1-V5 + A4b）；yt-dlp 用 + 语义且是全球部署量最大的下载器（代码级证据，服务端行为属推断）。结论：**两种在野语义都被服务端接受**，protocol crate 保留 %20 默认（金向量钉死），模块文档把"+ 亦被接受（yt-dlp/stanzhai 语义）"从"冲突"改记为"并存且均有效"。含空格参数（如搜索 keyword 若未来走 wbi 端点）需注意选择一种并钉死向量。
 - **签名端点清单**（全文件仅 3 处调用 _sign_wbi）：wbi/playurl（:230）、space/wbi/arc/search（:1398）、wbi/view/detail（:748）。**wbi/v2 三处调用全部裸调**（:264-266、:280-281、:354-355）——yt-dlp 自己就不给 wbi/v2 签名，是 M0 §3.1"WBI 当前不强制"的又一代码级佐证（至少对 v2 端点）。

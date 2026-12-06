@@ -1,6 +1,6 @@
 # 两个带 GUI 的 B 站下载器考察（bilidowndown / stanzhai-bilidown）
 
-> 考察对象：`D:/Projects/BiliDDown/bilidowndown`（iuroc/bilidown，Apache-2.0 仓库、client 包 ISC）与 `D:/Projects/BiliDDown/stanzhai-bilidown`（GPL-3.0，Bili23-Downloader 的 Rust+gpui-kit 重写）。
+> 考察对象：`D:/Projects/BiliDDown/references/bilidowndown`（iuroc/bilidown，Apache-2.0 仓库、client 包 ISC）与 `D:/Projects/BiliDDown/references/stanzhai-bilidown`（GPL-3.0，Bili23-Downloader 的 Rust+gpui-kit 重写）。
 > 方式：**全程只读**（read/grep/目录列举），未修改参考项目；只写本报告。两项目都只借产品与交互设计，不拷贝代码；stanzhai 为 GPL-3.0，连"看起来像代码"的片段也不搬。
 > 定位差异：bilidowndown 是 **Go 后端 + 浏览器 web 前端 + 托盘**的"服务器型下载器"；stanzhai 是**原生桌面下载器**（15 类解析、批量、命名引擎、断点续传、托盘、通知、MCP，功能面接近商业软件）。bilidd 是 Tauri 2 + Vue 3 的下载器，前者与我们的 **Web 前端下载流**最接近，后者与我们的**产品完整度与任务管理**最接近。
 > 限制：bilidowndown 仓库自带一张五屏截图（`docs/2024-11-05_090604.png`，1394×3576，含登录/解析/批量/任务/设置）；stanzhai 仓库无截图，视觉判断来自 README、ADR、theme/defaults 与 UI 代码结构。
@@ -285,7 +285,7 @@
 
 ### 3.6 Vue UI 库选型：Naive UI vs Element Plus（含与 GUI设计.md 的冲突）
 
-> **冲突必须先说明**：`design/GUI设计.md` §1/§4 的定稿写的是"前端轻依赖（不引 UI 框架）/原生 CSS/DOM"，而本轮用户要求 **Vue 3 + Vue UI 库（Naive UI 或 Element Plus）**。当前脚手架（`crates/gui/frontend/package.json`）只有 Vue/Vite/TS，没有 UI 库。本报告按"用户已要求 UI 库"给建议，请 lead 明确是否修订 GUI设计.md。
+> **冲突必须先说明**：`docs/GUI设计.md` §1/§4 的定稿写的是"前端轻依赖（不引 UI 框架）/原生 CSS/DOM"，而本轮用户要求 **Vue 3 + Vue UI 库（Naive UI 或 Element Plus）**。当前脚手架（`crates/gui/frontend/package.json`）只有 Vue/Vite/TS，没有 UI 库。本报告按"用户已要求 UI 库"给建议，请 lead 明确是否修订 GUI设计.md。
 
 - 证据：bilidowndown 用框架默认皮（Bootstrap）→ 无产品感；stanzhai 用组件库（gpui-kit）→ 一致、可主题化，但没做像素级克隆。结论：**用库，但只用来做"原语"，并强制用 theme.json 生成库主题**。
 - **推荐 Naive UI**，理由：
@@ -335,6 +335,6 @@
 | 登录 | `client/src/login/index.ts:20-108`、`server/router/login.go:16-40` | `crates/app/src/ui/login/screen.rs:150-800`、`login/qrcode_png.rs:1-20`、`GLOSSARY.md`（Anonymous Session/QR） |
 | 托盘/进程/通知 | `server/main.go:33,54-60,124-151` | `crates/app/src/tray.rs`、`crates/app/src/main.rs:100-108,184-187`、`crates/services/src/notify.rs:49-78`、`defaults.json:257-260` |
 | 设置/交互设计取舍 | — | `.scratch/rust-rewrite/issues/36,37,38,41,42,43,44,47`、`CHANGELOG.md` 2.20/2.21 |
-| bilidd 既有定稿 | `design/GUI设计.md`、`design/research/bilidesk-交互考察.md`、`design/research/web-guidance-考察.md` | 同左 |
+| bilidd 既有定稿 | `docs/GUI设计.md`、`docs/research/bilidesk-交互考察.md`、`docs/research/web-guidance-考察.md` | 同左 |
 
 > 备注：stanzhai 的 issue 编号在本报告里统一写作 `issue NN`，全文只引用其问题描述与设计结论，不复制其 GPL 代码。

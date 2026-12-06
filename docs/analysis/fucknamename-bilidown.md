@@ -1,6 +1,6 @@
 # fucknamename-bilidown 静态分析报告
 
-> 分析对象：`D:\Projects\BiliDDown\fucknamename-bilidown`（iuroc/bilidown 的 fork）
+> 分析对象：`D:\Projects\BiliDDown\references\fucknamename-bilidown`（iuroc/bilidown 的 fork）
 > 分析方式：纯静态只读精读（全部 2 个 Go 文件共 575 行已全文读取）+ 只读 git 历史。未构建、未运行、未发任何真实网络请求。
 > 引用格式：`文件相对路径:行号`（相对项目根目录）。
 

@@ -25,7 +25,7 @@ use crate::transport::RangeResponse;
 /// 416 判定"已完成"的容差（字节）。yt-dlp 用严格不等式
 /// `resume_len - 100 < content_length < resume_len + 100`，即 |差| < 100，
 /// 这里保持一致（含 100 不算完成）。B站 CDN 换节点后 Content-Length
-/// 可能漂移的假设见 analysis/yt-dlp-core.md §4。
+/// 可能漂移的假设见 docs/analysis/yt-dlp-core.md §4。
 pub const TOLERANCE_BYTES: u64 = 100;
 
 /// 解析后的 Content-Range。

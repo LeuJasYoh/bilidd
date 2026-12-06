@@ -16,7 +16,7 @@ Behaviour
 
 Usage
 -----
-    python proxy.py --port 0 --log e2e-tools/proxy.log
+    python proxy.py --port 0 --log bilidd/scripts/e2e-tools/proxy.log
 
 The log line format is::
 

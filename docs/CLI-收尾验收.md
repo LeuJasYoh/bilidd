@@ -6,7 +6,7 @@
 
 ## 1. 范围与动机
 
-M2 验收时限速器（engine 令牌桶）与代理三模式（net `ProxyMode`）已在库内实现，但 CLI 没有入口，用户只能用默认值——`design/M2-验收报告.md` 将其记为保留项。本次收尾把这两个旋钮真正暴露给用户；同时用真实下载验证限速是否准确，结果抓出旧令牌桶 async 外壳的一个真实 bug（见 2.3）。
+M2 验收时限速器（engine 令牌桶）与代理三模式（net `ProxyMode`）已在库内实现，但 CLI 没有入口，用户只能用默认值——`docs/M2-验收报告.md` 将其记为保留项。本次收尾把这两个旋钮真正暴露给用户；同时用真实下载验证限速是否准确，结果抓出旧令牌桶 async 外壳的一个真实 bug（见 2.3）。
 
 ## 2. 实现要点
 
@@ -81,7 +81,7 @@ E2E 首轮测限速时发现旧实现严重偏慢：4MiB 块在 512KiB/s 下被�
 
 ### 3.2 代理
 
-用本地 CONNECT 代理工具（仅测试用，`D:\Projects\BiliDDown\e2e-tools\proxy.py`，不属于产品组件），监听 `127.0.0.1` 随机端口。
+用本地 CONNECT 代理工具（仅测试用，`D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\proxy.py`，不属于产品组件），监听 `127.0.0.1` 随机端口。
 
 - **下载确实走代理**：最终二进制 `bilidd --proxy http://127.0.0.1:<代理端口> get BV1Mr1ezGEva …`（首测端口 13926，最终复跑 4476）成功，7.86 s 落盘；代理日志记录 **12 条 CONNECT**，目标含 `api.bilibili.com:443`、多个 CDN 镜像 host（`upos-sz-mirror*` 系列，本次日志出现 `08c`、`hwb`、`hw`、`cos` 变体）以及 `zz12.yirujs.com`（被 PCDN 过滤的原始调度链接，探测候选同样经代理）——解析请求、CDN 探测与真实下载流量都经过代理，而非只有 API 走代理。
 - **关键字模式**：`--proxy none` 与 `--proxy system` 下执行 `refresh` 均成功（刷新四步 + 心跳 `isLogin=true uname=端粒酶劫 mid=670463432`），分别回显“代理: 直连”“代理: 跟随系统”。

@@ -1,6 +1,6 @@
 //! 元数据/取流载荷解析（纯函数）：响应 JSON -> 强类型领域结构。
 //!
-//! 覆盖 M1 三条解析链（design/画质与内容类型参数.md §5）：
+//! 覆盖 M1 三条解析链（docs/画质与内容类型参数.md §5）：
 //! 1. 投稿 view（wbi/view，data 信封）-> ViewInfo + pages（p 参数取 cid）；
 //! 2. 番剧 season（pgc/view/web/season，result 信封）-> SeasonInfo + episodes
 //!    （主 episodes + section 附加集，ep 查找走 all_episodes）；

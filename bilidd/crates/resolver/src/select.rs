@@ -1,6 +1,6 @@
 //! 会员感知选流（纯函数）：dash 实际流 -> 一条视频 + 一条音频。
 //!
-//! 选流基准（design/画质与内容类型参数.md §1-3 + M0 实测）：
+//! 选流基准（docs/画质与内容类型参数.md §1-3 + M0 实测）：
 //! - **support_formats 是声明表不可信**（可能含账号无权限档位），一律以
 //!   dash.video / dash.audio 实际返回为准；
 //! - 目标 qn（StreamPreference.qn，None=自动最高；200=auto 哨兵）：取 <= 目标的最高

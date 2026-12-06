@@ -1,0 +1,21 @@
+{
+  "about": {
+    "title": "文案去解释化验收（三屏截图 + axe + 结构断言）",
+    "why": "参考 bilidowndown/stanzhai/BiliDesk 文案密度重构后：下载页无教学卡/副标题，设置页无每行说明与来源标签，任务页无进程级解释；axe 复核可访问性不回退。"
+  },
+  "window": [1024, 768],
+  "run": { "settings": { "theme": "light", "motion": "off" } },
+  "steps": [
+    { "control": { "page": "download" }, "settle": true, "capture": "copy-download", "axe": "download" },
+    { "eval": "return { hint: !!document.querySelector('.download-page .hint-card'), sub: !!document.querySelector('.download-page .page-sub'), ph: document.querySelector('#dl-input textarea')?.placeholder ?? '' };" },
+    { "expect": { "lastEval.hint": false, "lastEval.sub": false, "lastEval.ph": { "$contains": "多行即批量" } } },
+    { "control": { "page": "settings" }, "settle": true, "capture": "copy-settings", "axe": "settings" },
+    { "eval": "return { descs: document.querySelectorAll('.settings-page .s-desc').length, titleTags: document.querySelectorAll('.settings-page .s-title .n-tag').length };" },
+    { "expect": { "lastEval.descs": 2, "lastEval.titleTags": 0 } },
+    { "control": { "page": "tasks" }, "settle": true, "capture": "copy-tasks", "axe": "tasks" },
+    { "eval": "return { batchHint: !!document.querySelector('.batch-hint'), toolbarTooltips: document.querySelectorAll('.tasks-toolbar .n-tooltip').length };" },
+    { "expect": { "lastEval.batchHint": false, "lastEval.toolbarTooltips": 0 } },
+    { "eval": "return { ffmpegMention: document.body.innerText.includes('ffmpeg') };" },
+    { "expect": { "lastEval.ffmpegMention": false } }
+  ]
+}

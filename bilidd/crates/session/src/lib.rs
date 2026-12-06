@@ -33,9 +33,9 @@
 //!
 //! - 设计草案 D4（指纹随机有熵）、D5（凭证加密 + 原子写 + 最小权限）、D6（登录态
 //!   主动刷新，M2）、D12（凭证面最小化：下载主链路只需要 SESSDATA 集）；
-//! - `design/M0-协议验证报告.md` §6 B1/B3/B4 实测（6 键 Set-Cookie、refresh_token
+//! - `docs/M0-协议验证报告.md` §6 B1/B3/B4 实测（6 键 Set-Cookie、refresh_token
 //!   在响应体、刷新四步走通、confirm 后旧 SESSDATA 即时仍有效）；
-//! - `design/M0-协议文档调研.md` §1/§2（二维码 data.code 语义、刷新四步与错误码）。
+//! - `docs/M0-协议文档调研.md` §1/§2（二维码 data.code 语义、刷新四步与错误码）。
 //!
 //! ## 凭证最小面与安全边界
 //!

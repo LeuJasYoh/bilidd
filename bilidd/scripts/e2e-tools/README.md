@@ -32,7 +32,7 @@ $py = "C:\Users\23500\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 
 ```powershell
 $py = "C:\Users\23500\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
-& $py "D:\Projects\BiliDDown\e2e-tools\proxy.py" --port 0 --log "D:\Projects\BiliDDown\e2e-tools\proxy.log"
+& $py "D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\proxy.py" --port 0 --log "D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\proxy.log"
 ```
 
 - 启动后 stdout 第一行固定为 `READY <实际端口>`（已 flush），例如 `READY 54321`，随后前台常驻；`Ctrl+C` 结束。
@@ -48,9 +48,9 @@ $py = "C:\Users\23500\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 ```powershell
 $psi = [System.Diagnostics.ProcessStartInfo]::new()
 $psi.FileName = $py
-$psi.ArgumentList.Add("D:\Projects\BiliDDown\e2e-tools\proxy.py")
+$psi.ArgumentList.Add("D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\proxy.py")
 $psi.ArgumentList.Add("--port"), "0"
-$psi.ArgumentList.Add("--log"), "D:\Projects\BiliDDown\e2e-tools\proxy.log"
+$psi.ArgumentList.Add("--log"), "D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\proxy.log"
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true
 $psi.CreateNoWindow = $true
@@ -96,7 +96,7 @@ curl.exe -x "http://127.0.0.1:54321" -s -o NUL -w "%{http_code}" https://www.bil
 然后确认日志：
 
 ```powershell
-Select-String -LiteralPath "D:\Projects\BiliDDown\e2e-tools\proxy.log" -SimpleMatch "CONNECT www.bilibili.com:443"
+Select-String -LiteralPath "D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\proxy.log" -SimpleMatch "CONNECT www.bilibili.com:443"
 # 期望有命中行，例如：... CONNECT www.bilibili.com:443
 ```
 
@@ -111,7 +111,7 @@ curl.exe -x "http://127.0.0.1:54321" -s -o NUL -w "%{http_code}" https://www.bil
 ### 一键自测
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File "D:\Projects\BiliDDown\e2e-tools\selftest.ps1"
+pwsh -NoProfile -ExecutionPolicy Bypass -File "D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\selftest.ps1"
 ```
 
 可选参数：`-Python <python.exe 绝对路径>`、`-LogPath <日志路径>`、`-Port <端口>`、`-TargetUrl <URL>`。
@@ -140,7 +140,7 @@ Get-NetTCPConnection -LocalPort 54321 -ErrorAction SilentlyContinue   # 应无�
 Get-Process python -ErrorAction SilentlyContinue                      # 不应残留 proxy.py 进程
 ```
 
-- 删除日志证据：`Remove-Item "D:\Projects\BiliDDown\e2e-tools\proxy.log" -Force`。
+- 删除日志证据：`Remove-Item "D:\Projects\BiliDDown\bilidd\scripts\e2e-tools\proxy.log" -Force`。
 
 ## 6. 用于 bilidd CLI `--proxy` E2E 的流程
 

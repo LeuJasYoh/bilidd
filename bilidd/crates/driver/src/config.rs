@@ -111,6 +111,24 @@ impl DriverConfig {
         self
     }
 
+    /// 覆盖凭证后端（CLI --vault：file/keyring）。
+    pub fn with_vault_backend(mut self, backend: VaultBackend) -> Self {
+        self.vault_backend = backend;
+        self
+    }
+
+    /// 覆盖显式 ffmpeg 路径（CLI --ffmpeg/配置文件；存在性由调用方提前校验）。
+    pub fn with_ffmpeg_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.ffmpeg_path = Some(path.into());
+        self
+    }
+
+    /// 覆盖交付重名策略（CLI --on-conflict：rename/overwrite）。
+    pub fn with_conflict(mut self, conflict: ConflictResolution) -> Self {
+        self.conflict = conflict;
+        self
+    }
+
     /// 数据目录（只读）。
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
@@ -180,6 +198,27 @@ mod tests {
         assert_eq!(config.vault_backend, VaultBackend::File);
         assert_eq!(config.proxy, ProxyMode::None);
         assert_eq!(config.engine.rate_bps, 0.0);
+    }
+
+    /// CLI 暴露的三个现成开关：vault/ffmpeg/on-conflict 落到配置字段。
+    #[test]
+    fn cli_builders_set_vault_ffmpeg_and_conflict() {
+        let config = DriverConfig::with_data_dir("x")
+            .with_vault_backend(VaultBackend::Keyring)
+            .with_ffmpeg_path("C:/tools/ffmpeg.exe")
+            .with_conflict(ConflictResolution::Overwrite);
+        assert_eq!(config.vault_backend, VaultBackend::Keyring);
+        assert_eq!(
+            config.ffmpeg_path,
+            Some(PathBuf::from("C:/tools/ffmpeg.exe"))
+        );
+        assert_eq!(config.conflict, ConflictResolution::Overwrite);
+        // 不显式指定 ffmpeg 时保持自动探测（三级定位）。
+        assert_eq!(
+            DriverConfig::with_data_dir("x").ffmpeg_path,
+            None,
+            "默认应为自动探测"
+        );
     }
 
     #[test]

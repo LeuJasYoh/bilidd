@@ -52,17 +52,29 @@ use store::TaskStore;
 pub use config::{default_data_dir, DriverConfig, VaultBackend, DEFAULT_MAX_RE_RESOLVE};
 // 代理模式属于"可配置入口"，经门面重导出，CLI 仍只依赖 driver。
 pub use filename::sanitize_stem;
+// 交付重名策略（CLI --on-conflict 的映射目标）。
+pub use mux::ConflictResolution;
+// 暂停/取消判定：CLI 据此把"暂停"与"失败"区分开（暂停不是失败）。
+pub use engine::{is_cancelled, is_paused};
 pub use muxer::{FfmpegMuxer, MuxSpec, MuxStrategy};
 pub use net::ProxyMode;
 pub use probe::{NetProbe, ProbeStrategy, ProbedUrl};
 pub use progress::{ProgressCallback, ProgressEvent, Stage};
 pub use session::qrcode::{QR_POLL_INTERVAL_MS, QR_TTL_SECONDS};
 pub use session::{BackendKind, LoginState, NavInfo, QrLoginFlow, QrPollOutcome, RefreshOutcome};
-pub use store::StoredTask;
+// ConfigStore：CLI 配置落盘用（沿用"CLI 只依赖 driver"的薄壳纪律，不直接依赖 store）。
+pub use store::{ConfigStore, StoredTask};
 
 /// 当前 unix 秒（凭证时间戳/完成时刻/CLI 轮询驱动用）。
 pub fn now_unix() -> u64 {
     session::login::system_now_unix()
+}
+
+/// 任务 id（稳定内容身份摘要，与下载落库的主键一致）。
+///
+/// 供界面层在"暂停/续传提示"里展示任务 id；CLI 不直接依赖 store 的 hash 实现。
+pub fn task_id_for(identity: &contract::TaskIdentity) -> String {
+    store::hash_id(identity)
 }
 
 /// 内核门面。默认 A = HttpApi（生产）；测试用 with_parts 注入脚本化 BiliApi。
@@ -436,6 +448,17 @@ mod tests {
             codecid: 7,
             audio_id: 30280,
         }
+    }
+
+    /// 任务 id 与 store 落库主键一致：同一身份稳定、不同身份不同。
+    #[test]
+    fn task_id_for_is_stable_and_matches_store_hash() {
+        let id = identity(11);
+        assert_eq!(task_id_for(&id), store::hash_id(&id));
+        assert_eq!(task_id_for(&id), task_id_for(&id));
+        assert_ne!(task_id_for(&id), task_id_for(&identity(22)));
+        // 任务 id 不含 URL（D1：只存内容身份）。
+        assert!(!task_id_for(&id).contains("http"));
     }
 
     #[test]

@@ -6,24 +6,31 @@
 //! 全局参数（可写在子命令前后）：
 //! - `--data-dir`：数据目录；
 //! - `--proxy`：代理三模式（none=直连 / system=跟随系统与环境 / 手动 URL）；
-//! - `--limit-rate`：下载限速（字节/秒，0=不限）。
+//! - `--limit-rate`：下载限速（字节/秒，0=不限）；
+//! - `--vault`：凭证后端（file=本地加密文件 / keyring=系统密钥库）；
+//! - `--ffmpeg`：自定义 ffmpeg 可执行文件（启动即校验存在）；
+//! - `--on-conflict`：交付重名策略（rename=保留两者 / overwrite=覆盖）；
+//! - `--json`：机器可读输出（仅 get/list 支持）；
+//! - `--quiet`：抑制进度条/spinner（保留最终结果行）。
+//!
+//! 优先级：命令行显式值 > 配置文件（<data-dir>/config.json，见 crate::config）> 内置默认。
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use contract::StreamPreference;
-use driver::{DriverConfig, ProxyMode};
+use driver::{ConflictResolution, ProxyMode, VaultBackend};
 
-/// bilidd —— 自研 B站下载器（Rust 内核）。
+/// bilidd —— 自研B站下载器（Rust 内核）。
 #[derive(Debug, Parser)]
 #[command(
     name = "bilidd",
     version,
-    about = "bilidd —— 自研 B站下载器（Rust 内核：登录/解析/分块下载/无损合并）",
+    about = "bilidd —— 自研B站下载器（Rust 内核：登录/解析/分块下载/无损合并）",
     long_about = None
 )]
 pub struct Cli {
-    /// 数据目录（任务库/凭证/默认输出）；默认 Windows %APPDATA%/bilidd，其它 ~/.bilidd
+    /// 数据目录（任务库/凭证/默认输出/config.json）；默认 Windows %APPDATA%/bilidd，其它 ~/.bilidd
     #[arg(long, global = true, value_name = "DIR")]
     pub data_dir: Option<PathBuf>,
 
@@ -40,6 +47,26 @@ pub struct Cli {
         allow_hyphen_values = true
     )]
     pub limit_rate: Option<f64>,
+
+    /// 凭证后端：file（本地加密文件，默认）/ keyring（系统密钥库）
+    #[arg(long, global = true, value_enum, value_name = "BACKEND")]
+    pub vault: Option<VaultChoice>,
+
+    /// 自定义 ffmpeg 可执行文件路径（启动即校验文件存在；缺省按 bundled -> PATH 自动探测）
+    #[arg(long, global = true, value_name = "PATH")]
+    pub ffmpeg: Option<PathBuf>,
+
+    /// 交付重名策略：rename（保留两者，新文件自动加 (n)，默认）/ overwrite（覆盖）
+    #[arg(long = "on-conflict", global = true, value_enum, value_name = "MODE")]
+    pub on_conflict: Option<OnConflictChoice>,
+
+    /// 机器可读 JSON 输出到 stdout（list 输出任务数组；get 输出结果/错误对象）
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// 抑制进度条/spinner，只保留最终结果行（错误仍打印）
+    #[arg(long, global = true)]
+    pub quiet: bool,
 
     #[command(subcommand)]
     pub command: Command,
@@ -62,22 +89,26 @@ pub enum Command {
         /// 凭证包 JSON 路径（如探测工具产出的 creds.json）
         path: PathBuf,
     },
-    /// 解析并下载一个视频/番剧（解析 -> 选流 -> CDN 探测 -> 分块下载 -> 合并落盘）
+    /// 解析并下载视频/番剧（多个链接串行；解析 -> 选流 -> CDN 探测 -> 分块下载 -> 合并落盘）
     Get {
-        /// 链接或裸 ID（BV1xx.../av170001/ep1113720/ss48831/md24097891/b23.tv 短链）
-        url: String,
-        /// 输出目录（默认 数据目录/downloads）
+        /// 链接或裸 ID（BV1xx.../av170001/ep1113720/ss48831/md24097891/b23.tv 短链）；可一次给多个
+        #[arg(value_name = "URL", num_args = 1.., required_unless_present = "input")]
+        urls: Vec<String>,
+        /// 从文件读取链接（每行一个；空行与 # 注释行跳过）
+        #[arg(long, value_name = "FILE")]
+        input: Option<PathBuf>,
+        /// 输出目录（默认 数据目录/downloads；配置文件 output_dir 次之）
         #[arg(short = 'o', long, value_name = "DIR")]
         output: Option<PathBuf>,
         /// 目标画质 qn（80=1080P，116=1080P60，120=4K；缺省自动最高可用）
         #[arg(long, value_name = "QN")]
         qn: Option<u32>,
-        /// 视频编码偏好（auto 按 AV1 > HEVC > AVC 的默认序）
-        #[arg(long, value_enum, default_value_t = CodecChoice::Auto)]
-        codec: CodecChoice,
-        /// 音频偏好（auto 优先 Hi-Res 无损，其次杜比全景声）
-        #[arg(long, value_enum, default_value_t = AudioChoice::Auto)]
-        audio: AudioChoice,
+        /// 视频编码偏好（缺省 auto：按 AV1 > HEVC > AVC 的默认序）
+        #[arg(long, value_enum, value_name = "CODEC")]
+        codec: Option<CodecChoice>,
+        /// 音频偏好（缺省 auto：优先 Hi-Res 无损，其次杜比全景声）
+        #[arg(long, value_enum, value_name = "AUDIO")]
+        audio: Option<AudioChoice>,
     },
     /// 任务列表（进行中 + 已完成）
     List {
@@ -88,6 +119,45 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
     },
+    /// 默认配置：show（生效值+来源）/ set <key>=<value>（校验后原子写）/ path（文件路径）
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+}
+
+/// `config` 子命令的动作。
+#[derive(Debug, Subcommand)]
+pub enum ConfigAction {
+    /// 显示生效配置与来源（命令行 > 配置文件 > 内置默认）
+    Show,
+    /// 写入一项默认配置（key=value；先校验再原子写）
+    Set {
+        /// key=value，如 proxy=system / limit_rate=2M / codec=hevc / qn=80
+        assignment: String,
+    },
+    /// 打印配置文件路径
+    Path,
+}
+
+impl Command {
+    /// 子命令名（错误消息/JSON 诊断用）。
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Login => "login",
+            Command::Cookie { .. } => "cookie",
+            Command::Refresh => "refresh",
+            Command::Import { .. } => "import",
+            Command::Get { .. } => "get",
+            Command::List { .. } => "list",
+            Command::Config { .. } => "config",
+        }
+    }
+
+    /// 是否支持 `--json`（当前只有 get/list 有机器可读契约）。
+    pub fn supports_json(&self) -> bool {
+        matches!(self, Command::Get { .. } | Command::List { .. })
+    }
 }
 
 /// 代理选择（CLI 侧解析结果，映射到 driver::ProxyMode）。
@@ -119,10 +189,19 @@ impl ProxyChoice {
             ProxyChoice::Url(url) => url.clone(),
         }
     }
+
+    /// 配置文件里的规范写法（config set/show 用）。
+    pub fn config_value(&self) -> String {
+        match self {
+            ProxyChoice::None => "none".to_owned(),
+            ProxyChoice::System => "system".to_owned(),
+            ProxyChoice::Url(url) => url.clone(),
+        }
+    }
 }
 
-/// 解析 --proxy：none/direct/off、system/env，或完整代理 URL。
-fn parse_proxy(raw: &str) -> Result<ProxyChoice, String> {
+/// 解析 `--proxy`：none/direct/off、system/env，或完整代理 URL。
+pub(crate) fn parse_proxy(raw: &str) -> Result<ProxyChoice, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("代理不能为空：none / system / http://host:port / socks5://host:port".into());
@@ -168,8 +247,8 @@ const RATE_UNITS: [(&str, f64); 13] = [
     ("b", 1.0),
 ];
 
-/// 解析 --limit-rate：纯数字按字节/秒，可带 K/M/G 或 KiB/MiB/GiB 后缀与 /s。
-fn parse_limit_rate(raw: &str) -> Result<f64, String> {
+/// 解析 `--limit-rate`：纯数字按字节/秒，可带 K/M/G 或 KiB/MiB/GiB 后缀与 /s。
+pub(crate) fn parse_limit_rate(raw: &str) -> Result<f64, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("限速值不能为空（0 = 不限，示例：500K、2M、1.5MiB）".into());
@@ -220,9 +299,10 @@ fn parse_limit_rate(raw: &str) -> Result<f64, String> {
 }
 
 /// 视频编码偏好。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum CodecChoice {
     /// 默认序：AV1(13) > HEVC(12) > AVC(7)
+    #[default]
     Auto,
     /// 只选 AVC/H.264（兼容性最好）
     Avc,
@@ -242,12 +322,23 @@ impl CodecChoice {
             CodecChoice::Av1 => vec![13],
         }
     }
+
+    /// 配置文件规范写法 / `--codec` 取值。
+    pub fn name(self) -> &'static str {
+        match self {
+            CodecChoice::Auto => "auto",
+            CodecChoice::Avc => "avc",
+            CodecChoice::Hevc => "hevc",
+            CodecChoice::Av1 => "av1",
+        }
+    }
 }
 
 /// 音频偏好。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum AudioChoice {
     /// 默认：Hi-Res > 杜比 > 常规最高
+    #[default]
     Auto,
     /// 优先 Hi-Res 无损（30251）
     Hires,
@@ -279,6 +370,72 @@ impl AudioChoice {
             }
         }
     }
+
+    /// 配置文件规范写法 / `--audio` 取值。
+    pub fn name(self) -> &'static str {
+        match self {
+            AudioChoice::Auto => "auto",
+            AudioChoice::Hires => "hires",
+            AudioChoice::Dolby => "dolby",
+            AudioChoice::Highest => "highest",
+        }
+    }
+}
+
+/// 凭证后端选择（CLI 全局参数 / 配置文件）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum VaultChoice {
+    /// 本地加密文件（默认；密钥与密文同目录）
+    #[default]
+    File,
+    /// 系统密钥库（Windows 凭据管理器 / Keychain / secret-service）
+    Keyring,
+}
+
+impl VaultChoice {
+    /// 映射到 driver 的凭证后端。
+    pub fn to_backend(self) -> VaultBackend {
+        match self {
+            VaultChoice::File => VaultBackend::File,
+            VaultChoice::Keyring => VaultBackend::Keyring,
+        }
+    }
+
+    /// `--vault` 取值 / 配置文件规范写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            VaultChoice::File => "file",
+            VaultChoice::Keyring => "keyring",
+        }
+    }
+}
+
+/// 交付重名策略（CLI 全局参数 / 配置文件）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum OnConflictChoice {
+    /// 保留两者：新文件自动改名 name (n).ext（默认）
+    #[default]
+    Rename,
+    /// 覆盖已存在目标
+    Overwrite,
+}
+
+impl OnConflictChoice {
+    /// 映射到 mux 的重名策略。
+    pub fn to_resolution(self) -> ConflictResolution {
+        match self {
+            OnConflictChoice::Rename => ConflictResolution::AutoRename,
+            OnConflictChoice::Overwrite => ConflictResolution::Overwrite,
+        }
+    }
+
+    /// `--on-conflict` 取值 / 配置文件规范写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            OnConflictChoice::Rename => "rename",
+            OnConflictChoice::Overwrite => "overwrite",
+        }
+    }
 }
 
 /// 参数 -> StreamPreference（纯函数，可单测）。
@@ -292,39 +449,33 @@ pub fn preference(qn: Option<u32>, codec: CodecChoice, audio: AudioChoice) -> St
     pref
 }
 
-/// 全局选项（所有子命令共用；已解析成 driver 可直接消费的值）。
+/// 全局选项（所有子命令共用；原始 CLI 值，未与配置文件合并）。
+///
+/// 生效值由 crate::config::Settings::resolve 合并（命令行 > 配置文件 > 默认）。
 #[derive(Debug, Clone, Default)]
 pub struct GlobalOptions {
     /// 数据目录（None = 默认 %APPDATA%/bilidd）。
     pub data_dir: Option<PathBuf>,
-    /// 代理（None = 不动内核默认值，即直连）。
+    /// 代理（None = 不显式指定）。
     pub proxy: Option<ProxyChoice>,
-    /// 下载限速（None = 不限；Some(0) 同样表示不限）。
+    /// 下载限速（None = 不显式指定；Some(0) 表示不限）。
     pub limit_rate: Option<f64>,
-}
-
-impl GlobalOptions {
-    /// 参数 -> driver 配置（数据目录 + 选流偏好 + 代理/限速）。
-    pub fn driver_config(&self, pref: StreamPreference) -> DriverConfig {
-        let config = match &self.data_dir {
-            Some(dir) => DriverConfig::with_data_dir(dir),
-            None => DriverConfig::default(),
-        }
-        .with_preference(pref);
-        let config = match &self.proxy {
-            Some(proxy) => config.with_proxy(proxy.to_mode()),
-            None => config,
-        };
-        match self.limit_rate {
-            Some(rate) => config.with_rate_limit(rate),
-            None => config,
-        }
-    }
+    /// 凭证后端（None = 不显式指定）。
+    pub vault: Option<VaultChoice>,
+    /// 自定义 ffmpeg 路径（None = 不显式指定）。
+    pub ffmpeg: Option<PathBuf>,
+    /// 交付重名策略（None = 不显式指定）。
+    pub on_conflict: Option<OnConflictChoice>,
+    /// JSON 输出。
+    pub json: bool,
+    /// 静默进度。
+    pub quiet: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use driver::DriverConfig;
 
     fn parse(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).expect("参数应可解析")
@@ -353,42 +504,200 @@ mod tests {
         ]);
         match cli.command {
             Command::Get {
-                url,
+                urls,
+                input,
                 output,
                 qn,
                 codec,
                 audio,
             } => {
-                assert_eq!(url, "BV1xx411c7mD");
+                assert_eq!(urls, vec!["BV1xx411c7mD"]);
+                assert_eq!(input, None);
                 assert_eq!(output, Some(PathBuf::from("D:/out")));
                 assert_eq!(qn, Some(120));
-                assert_eq!(codec, CodecChoice::Hevc);
-                assert_eq!(audio, AudioChoice::Hires);
+                assert_eq!(codec, Some(CodecChoice::Hevc));
+                assert_eq!(audio, Some(AudioChoice::Hires));
             }
             other => panic!("期望 Get，实际: {other:?}"),
         }
     }
 
     #[test]
-    fn get_defaults_are_auto() {
+    fn get_defaults_are_none_so_config_can_fill_in() {
         let cli = parse(&["bilidd", "get", "av170001"]);
         assert_eq!(cli.proxy, None);
         assert_eq!(cli.limit_rate, None);
+        assert_eq!(cli.vault, None);
+        assert_eq!(cli.ffmpeg, None);
+        assert_eq!(cli.on_conflict, None);
+        assert!(!cli.json);
+        assert!(!cli.quiet);
         match cli.command {
             Command::Get {
-                url,
+                urls,
+                input,
                 output,
                 qn,
                 codec,
                 audio,
             } => {
-                assert_eq!(url, "av170001");
+                assert_eq!(urls, vec!["av170001"]);
+                assert_eq!(input, None);
                 assert_eq!(output, None);
                 assert_eq!(qn, None);
-                assert_eq!(codec, CodecChoice::Auto);
-                assert_eq!(audio, AudioChoice::Auto);
+                // 关键：--codec/--audio 默认必须是 None（才能区分"用户没给"与"配置文件值"）。
+                assert_eq!(codec, None);
+                assert_eq!(audio, None);
             }
             other => panic!("期望 Get，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_accepts_multiple_urls_in_order() {
+        let cli = parse(&["bilidd", "get", "BV1xx411c7mD", "av170001", "ep1113720"]);
+        match cli.command {
+            Command::Get { urls, .. } => {
+                assert_eq!(urls, vec!["BV1xx411c7mD", "av170001", "ep1113720"])
+            }
+            other => panic!("期望 Get，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_accepts_input_file_without_positional() {
+        let cli = parse(&["bilidd", "get", "--input", "urls.txt"]);
+        match cli.command {
+            Command::Get { urls, input, .. } => {
+                assert!(urls.is_empty());
+                assert_eq!(input, Some(PathBuf::from("urls.txt")));
+            }
+            other => panic!("期望 Get，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_accepts_input_file_plus_extra_urls() {
+        let cli = parse(&["bilidd", "get", "BV1xx", "--input", "urls.txt"]);
+        match cli.command {
+            Command::Get { urls, input, .. } => {
+                assert_eq!(urls, vec!["BV1xx"]);
+                assert_eq!(input, Some(PathBuf::from("urls.txt")));
+            }
+            other => panic!("期望 Get，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_requires_url_or_input() {
+        let err = parse_err(&["bilidd", "get"]);
+        assert!(!err.is_empty());
+        // --input 与位置参数至少给一个即可。
+        assert!(Cli::try_parse_from(["bilidd", "get", "--input", "u.txt"]).is_ok());
+    }
+
+    #[test]
+    fn global_new_switches_parse_before_or_after_subcommand() {
+        let cli = parse(&[
+            "bilidd",
+            "--vault",
+            "keyring",
+            "--on-conflict",
+            "overwrite",
+            "list",
+        ]);
+        assert_eq!(cli.vault, Some(VaultChoice::Keyring));
+        assert_eq!(cli.on_conflict, Some(OnConflictChoice::Overwrite));
+
+        let cli = parse(&[
+            "bilidd",
+            "list",
+            "--vault",
+            "file",
+            "--ffmpeg",
+            "C:/ffmpeg.exe",
+            "--json",
+            "--quiet",
+        ]);
+        assert_eq!(cli.vault, Some(VaultChoice::File));
+        assert_eq!(cli.ffmpeg, Some(PathBuf::from("C:/ffmpeg.exe")));
+        assert!(cli.json);
+        assert!(cli.quiet);
+    }
+
+    #[test]
+    fn vault_choice_maps_to_backend() {
+        assert_eq!(VaultChoice::File.to_backend(), VaultBackend::File);
+        assert_eq!(VaultChoice::Keyring.to_backend(), VaultBackend::Keyring);
+        assert_eq!(VaultChoice::File.name(), "file");
+        assert_eq!(VaultChoice::Keyring.name(), "keyring");
+    }
+
+    #[test]
+    fn on_conflict_choice_maps_to_resolution() {
+        assert_eq!(
+            OnConflictChoice::Rename.to_resolution(),
+            ConflictResolution::AutoRename
+        );
+        assert_eq!(
+            OnConflictChoice::Overwrite.to_resolution(),
+            ConflictResolution::Overwrite
+        );
+        assert_eq!(OnConflictChoice::Rename.name(), "rename");
+        assert_eq!(OnConflictChoice::Overwrite.name(), "overwrite");
+    }
+
+    #[test]
+    fn invalid_global_switches_are_rejected() {
+        let err = parse_err(&["bilidd", "--vault", "bogus", "list"]);
+        assert!(
+            err.contains("invalid value") || err.contains("possible values"),
+            "实际: {err}"
+        );
+        let err = parse_err(&["bilidd", "--on-conflict", "bogus", "list"]);
+        assert!(
+            err.contains("invalid value") || err.contains("possible values"),
+            "实际: {err}"
+        );
+    }
+
+    #[test]
+    fn config_subcommands_parse() {
+        match parse(&["bilidd", "config", "show"]).command {
+            Command::Config {
+                action: ConfigAction::Show,
+            } => {}
+            other => panic!("期望 config show，实际: {other:?}"),
+        }
+        match parse(&["bilidd", "config", "path"]).command {
+            Command::Config {
+                action: ConfigAction::Path,
+            } => {}
+            other => panic!("期望 config path，实际: {other:?}"),
+        }
+        match parse(&["bilidd", "config", "set", "codec=hevc"]).command {
+            Command::Config {
+                action: ConfigAction::Set { assignment },
+            } => assert_eq!(assignment, "codec=hevc"),
+            other => panic!("期望 config set，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_get_and_list_support_json() {
+        let cmd = parse(&["bilidd", "get", "BV1xx"]).command;
+        assert!(cmd.supports_json());
+        assert_eq!(cmd.name(), "get");
+        let cmd = parse(&["bilidd", "list"]).command;
+        assert!(cmd.supports_json());
+        assert_eq!(cmd.name(), "list");
+        for args in [
+            vec!["bilidd", "login"],
+            vec!["bilidd", "refresh"],
+            vec!["bilidd", "config", "show"],
+        ] {
+            let cmd = parse(&args).command;
+            assert!(!cmd.supports_json(), "{} 不应支持 --json", cmd.name());
         }
     }
 
@@ -456,6 +765,16 @@ mod tests {
     }
 
     #[test]
+    fn proxy_config_value_is_canonical() {
+        assert_eq!(ProxyChoice::None.config_value(), "none");
+        assert_eq!(ProxyChoice::System.config_value(), "system");
+        assert_eq!(
+            ProxyChoice::Url("socks5://127.0.0.1:1080".into()).config_value(),
+            "socks5://127.0.0.1:1080"
+        );
+    }
+
+    #[test]
     fn invalid_proxy_is_rejected_by_clap_with_guidance() {
         let err = parse_err(&["bilidd", "--proxy", "bogus", "list"]);
         assert!(err.contains("无法识别代理"), "实际: {err}");
@@ -514,6 +833,7 @@ mod tests {
         assert_eq!(CodecChoice::Avc.codec_order(), vec![7]);
         assert_eq!(CodecChoice::Hevc.codec_order(), vec![12]);
         assert_eq!(CodecChoice::Av1.codec_order(), vec![13]);
+        assert_eq!(CodecChoice::default(), CodecChoice::Auto);
     }
 
     #[test]
@@ -529,38 +849,28 @@ mod tests {
         assert!(pref.prefer_hires && pref.prefer_dolby);
         // 显式 audio_id 不由 CLI 设置（自动优先序）。
         assert_eq!(pref.audio_id, None);
+        assert_eq!(AudioChoice::default(), AudioChoice::Auto);
     }
 
     #[test]
-    fn global_options_map_to_driver_config() {
-        let global = GlobalOptions {
-            data_dir: Some(PathBuf::from("D:/data")),
-            proxy: Some(ProxyChoice::Url("socks5://127.0.0.1:1080".into())),
-            limit_rate: Some(1024.0 * 1024.0),
-        };
-        let config =
-            global.driver_config(preference(Some(80), CodecChoice::Avc, AudioChoice::Dolby));
-        assert_eq!(config.data_dir, PathBuf::from("D:/data"));
-        assert_eq!(
-            config.task_db_path,
-            PathBuf::from("D:/data").join("tasks.db")
-        );
-        assert_eq!(config.pref.qn, Some(80));
-        assert_eq!(config.pref.codec_order, vec![7]);
-        assert!(config.pref.prefer_dolby);
-        assert!(!config.pref.prefer_hires);
-        assert_eq!(
-            config.proxy,
-            ProxyMode::Manual("socks5://127.0.0.1:1080".into())
-        );
-        assert_eq!(config.engine.rate_bps, 1024.0 * 1024.0);
+    fn choice_names_are_config_tokens() {
+        assert_eq!(CodecChoice::Auto.name(), "auto");
+        assert_eq!(CodecChoice::Avc.name(), "avc");
+        assert_eq!(CodecChoice::Hevc.name(), "hevc");
+        assert_eq!(CodecChoice::Av1.name(), "av1");
+        assert_eq!(AudioChoice::Auto.name(), "auto");
+        assert_eq!(AudioChoice::Hires.name(), "hires");
+        assert_eq!(AudioChoice::Dolby.name(), "dolby");
+        assert_eq!(AudioChoice::Highest.name(), "highest");
     }
 
     #[test]
-    fn default_global_options_keep_driver_defaults() {
-        let config = GlobalOptions::default().driver_config(StreamPreference::default());
-        assert_eq!(config.proxy, ProxyMode::None);
-        assert_eq!(config.engine.rate_bps, 0.0);
+    fn preference_maps_qn_codec_audio() {
+        let pref = preference(Some(80), CodecChoice::Avc, AudioChoice::Dolby);
+        assert_eq!(pref.qn, Some(80));
+        assert_eq!(pref.codec_order, vec![7]);
+        assert!(pref.prefer_dolby);
+        assert!(!pref.prefer_hires);
     }
 
     #[test]
@@ -573,5 +883,13 @@ mod tests {
             }
             other => panic!("期望 List，实际: {other:?}"),
         }
+    }
+
+    #[test]
+    fn default_output_dir_follows_data_dir() {
+        assert_eq!(
+            DriverConfig::with_data_dir("D:/data").output_dir,
+            PathBuf::from("D:/data/downloads")
+        );
     }
 }

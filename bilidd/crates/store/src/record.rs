@@ -7,6 +7,8 @@
 //! 行装配（TaskRecord::from_task）是纯函数：调用方线程算好 hash_id 与
 //! JSON，写线程只做 IO —— 重活不占写线程，写顺序不被序列化拖慢。
 
+use std::path::PathBuf;
+
 use contract::{Error, ProgressSnapshot, Result, TaskIdentity, TaskStatus};
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +31,10 @@ pub struct StoredTask {
     /// 完成时刻（unix 秒；未完成为 None）。
     #[serde(default)]
     pub completed_time: Option<i64>,
+    /// 交付/临时文件所在目录（批量分层时为 out_dir 下的子目录；retry 据此定位续传）。
+    /// 旧行无此字段→None（向前兼容）；单视频 get 仍由 -o 决定，不读它。
+    #[serde(default)]
+    pub delivery_dir: Option<PathBuf>,
 }
 
 impl StoredTask {
@@ -55,6 +61,7 @@ impl StoredTask {
             },
             created_time,
             completed_time: None,
+            delivery_dir: None,
         }
     }
 
@@ -206,6 +213,37 @@ mod tests {
         let back = StoredTask::from_json(&v.to_string()).unwrap();
         assert_eq!(back.owner, "");
         assert_eq!(back.completed_time, None);
+    }
+
+    /// delivery_dir 默认 None（单视频/旧调用方不传目录）。
+    #[test]
+    fn new_task_has_no_delivery_dir() {
+        let t = StoredTask::new("t1", identity(1), "标题", 1000);
+        assert_eq!(t.delivery_dir, None);
+    }
+
+    /// delivery_dir 是 data JSON 的一部分：往返无损（批量子目录可恢复）。
+    #[test]
+    fn json_roundtrip_preserves_delivery_dir() {
+        let mut t = StoredTask::new("t1", identity(1), "标题", 1000);
+        let dir = PathBuf::from("out").join("音乐").join("UP主");
+        t.delivery_dir = Some(dir.clone());
+        let json = t.to_json().unwrap();
+        assert!(json.contains("delivery_dir"), "JSON 应带目录字段: {json}");
+        let back = StoredTask::from_json(&json).unwrap();
+        assert_eq!(back.delivery_dir, Some(dir));
+    }
+
+    /// 旧行（data JSON 还没有 delivery_dir 字段）反序列化为 None，不报错。
+    #[test]
+    fn old_json_without_delivery_dir_is_none() {
+        let t = StoredTask::new("t1", identity(1), "标题", 1000);
+        let mut v: serde_json::Value = serde_json::from_str(&t.to_json().unwrap()).unwrap();
+        // 模拟本次改动前落盘的旧行。
+        v.as_object_mut().unwrap().remove("delivery_dir");
+        let back = StoredTask::from_json(&v.to_string()).unwrap();
+        assert_eq!(back.delivery_dir, None);
+        assert_eq!(back.title, "标题");
     }
 
     #[test]

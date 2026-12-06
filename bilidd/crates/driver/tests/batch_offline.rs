@@ -1380,6 +1380,53 @@ async fn naming_template_renders_layers_and_sanitizes() {
     assert!(h.muxer.specs().iter().all(|spec| spec.out_ext == "mp4"));
 }
 
+/// 批量分层目录必须落进任务记录：retry 才能回到子目录续传（否则临时文件找不到）。
+#[tokio::test]
+async fn batch_records_layered_delivery_dir() {
+    let h = harness();
+    h.add_video("BV1dd411c7m1", 1, 11, "分层一", "UP主");
+    h.add_video("BV1dd411c7m2", 2, 22, "分层二", "UP主");
+    let list = media_list(
+        Some("收藏夹:测试"),
+        vec![
+            video_item("BV1dd411c7m1", "分层一", "UP主", None),
+            video_item("BV1dd411c7m2", "分层二", "UP主", None),
+        ],
+    );
+    let report = h
+        .driver
+        .download_many(
+            &list,
+            h.out(),
+            BatchOptions::default()
+                .with_concurrency(1)
+                .with_list_subdir(true),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.succeeded, 2, "warnings: {:?}", report.warnings);
+    let layer = h.out_dir.join("收藏夹_测试");
+    for path in report.completed_paths() {
+        assert_eq!(
+            path.parent(),
+            Some(layer.as_path()),
+            "交付应在分层目录: {path:?}"
+        );
+    }
+    // 已完成任务移入 completed 表，但 data JSON 里的 delivery_dir 必须保留。
+    let completed = h.driver.list_tasks(true, None).unwrap();
+    assert_eq!(completed.len(), 2);
+    for task in &completed {
+        assert_eq!(
+            task.delivery_dir.as_deref(),
+            Some(layer.as_path()),
+            "任务 {} 应记录批量分层目录",
+            task.task_id()
+        );
+    }
+}
+
 #[tokio::test]
 async fn unknown_placeholder_fails_before_any_work() {
     let h = harness();

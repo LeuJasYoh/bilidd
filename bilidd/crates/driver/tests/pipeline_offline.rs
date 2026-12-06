@@ -529,6 +529,48 @@ async fn full_pipeline_merges_delivers_and_completes() {
     assert_eq!(merge_percents, vec![10.0, 55.0, 99.0]);
 }
 
+/// 新任务把本次交付目录持久化到任务记录（批量分层下 retry 才能定位临时文件）。
+#[tokio::test]
+async fn download_records_delivery_dir() {
+    let video_url = "https://cdn.test/video.m4s";
+    let audio_url = "https://cdn.test/audio.m4s";
+    let h = harness(
+        vec![sample_view("记录目录", CID)],
+        vec![sample_playurl(video_url, audio_url)],
+        vec![(video_url, video_bytes()), (audio_url, audio_bytes())],
+    );
+    let media = h.driver.resolve(BVID).await.unwrap();
+    h.driver
+        .download(&media, Some(&h.out_dir), None)
+        .await
+        .unwrap();
+    let task_id = store::hash_id(&media.identity);
+    let stored = h.driver.store().get_task(&task_id).unwrap().unwrap();
+    assert_eq!(
+        stored.delivery_dir.as_deref(),
+        Some(h.out_dir.as_path()),
+        "任务记录应保存本次交付/临时目录"
+    );
+}
+
+/// 不传 out_dir 时记录配置的输出目录（单视频 get 无 -o 也能 retry 续传）。
+#[tokio::test]
+async fn download_without_out_dir_records_config_output_dir() {
+    let video_url = "https://cdn.test/video.m4s";
+    let audio_url = "https://cdn.test/audio.m4s";
+    let h = harness(
+        vec![sample_view("默认目录", CID)],
+        vec![sample_playurl(video_url, audio_url)],
+        vec![(video_url, video_bytes()), (audio_url, audio_bytes())],
+    );
+    let media = h.driver.resolve(BVID).await.unwrap();
+    h.driver.download(&media, None, None).await.unwrap();
+    let task_id = store::hash_id(&media.identity);
+    let stored = h.driver.store().get_task(&task_id).unwrap().unwrap();
+    let expected = h.driver.config().output_dir.clone();
+    assert_eq!(stored.delivery_dir, Some(expected));
+}
+
 #[tokio::test]
 async fn engine_re_resolve_closes_loop_with_new_url() {
     let old_video = "https://cdn.test/old/video.m4s";

@@ -53,7 +53,7 @@ pub(crate) async fn download<A: resolver::BiliApi>(
     std::fs::create_dir_all(&dir)
         .map_err(|e| Error::fatal(0, format!("创建输出目录失败 {}: {e}", dir.display())))?;
 
-    let mut seed = prepare_task(driver, &task_id, media)?;
+    let mut seed = prepare_task(driver, &task_id, media, &dir)?;
     let emitter = Arc::new(Emitter::new(task_id.clone(), on_event));
     let captured = Arc::new(Mutex::new(seed.clone()));
     let sink: Arc<dyn ProgressSink> = Arc::new(Sink {
@@ -186,10 +186,15 @@ fn latest_seed(
 }
 
 /// 建任务 / 续传 / 重下三态。
+///
+/// dir 是本次下载的交付/临时目录：仅**建新任务**时持久化到 delivery_dir，
+/// 批量分层（out_dir/列表标题/owner）的任务 retry 才能回到同一目录续传；
+/// 续传分支沿用旧记录（旧行没有该字段时 None，由 CLI 用 -o 兜底）。
 fn prepare_task<A: resolver::BiliApi>(
     driver: &Driver<A>,
     task_id: &str,
     media: &ResolvedMedia,
+    dir: &Path,
 ) -> Result<Option<ProgressSnapshot>> {
     match driver.store.get_task(task_id)? {
         None => {
@@ -200,6 +205,7 @@ fn prepare_task<A: resolver::BiliApi>(
                 now_unix_i64(),
             );
             task.owner = media.owner.clone();
+            task.delivery_dir = Some(dir.to_path_buf());
             driver.store.add_task(&task)?;
             Ok(None)
         }

@@ -837,6 +837,9 @@ async fn tasks_clean(
 
 /// tasks retry：按存储身份重建输入 -> 前台 resolve+download（已完成重下、暂停/失败续传）。
 ///
+/// 目录选择：**任务记录里的 delivery_dir 优先**（批量分层时临时文件在 out_dir 子目录，
+/// 用它才能命中已有 video_*.m4s 续传）；旧行没有该字段才回退 -o。
+///
 /// 进度/JSON/退出码沿用单视频 get：成功 {url,title,task_id,path,status}、失败
 /// {error:{kind,code,message}}、暂停 {url,title,task_id,status,message}。
 async fn tasks_retry(
@@ -860,6 +863,9 @@ async fn tasks_retry(
             "任务 {task_id} 缺少 BV/av/ep 身份，无法重建解析输入（请直接用 get 给链接）"
         ))
     })?;
+    // 记录目录优先：批量分层时临时文件在 out_dir 子目录，用 -o 根目录会找不到、
+    // 被 D8「文件消失清零」重置进度后重下。
+    let dir = retry_dir(task.delivery_dir.as_deref(), output);
     if !settings.json && !settings.quiet {
         let hint = if task.completed_time.is_some() {
             "已完成，将重新下载"
@@ -871,11 +877,14 @@ async fn tasks_retry(
             task.title,
             ui::status_label(task.status())
         );
+        if let Some(dir) = dir {
+            println!("续传目录: {}（按任务记录）", dir.display());
+        }
     }
 
     let mode = ProgressMode::detect(settings.quiet, settings.json);
     let mut signals = spawn_sigint_listener();
-    let outcome = run_one(&driver, settings, output, &input, mode, &mut signals).await;
+    let outcome = run_one(&driver, settings, dir, &input, mode, &mut signals).await;
     let mut failed = false;
     let mut json_value: Option<Value> = None;
     match outcome {
@@ -1134,6 +1143,12 @@ pub fn plan_clean(
     }
     plan.deleted = plan.targets.len();
     plan
+}
+
+/// retry 的目录选择：任务记录目录优先（保证批量分层的临时文件可续传），
+/// 旧行/无记录才回退到用户 -o。
+pub fn retry_dir<'a>(recorded: Option<&'a Path>, flag: Option<&'a Path>) -> Option<&'a Path> {
+    recorded.or(flag)
 }
 
 /// 从任务身份重建解析输入：bvid 优先，其次番剧 ep，最后 av。
@@ -1484,6 +1499,29 @@ mod tests {
         identity.bvid = None;
         identity.aid = None;
         assert_eq!(retry_input_for(&identity), None);
+    }
+
+    /// retry 目录优先级：任务记录目录压过 -o（批量分层续传的关键）。
+    #[test]
+    fn retry_dir_prefers_recorded_over_flag() {
+        let recorded = PathBuf::from("m34-out").join("音乐");
+        let flag = PathBuf::from("m34-out");
+        assert_eq!(
+            retry_dir(Some(recorded.as_path()), Some(flag.as_path())),
+            Some(recorded.as_path())
+        );
+        assert_eq!(
+            retry_dir(Some(recorded.as_path()), None),
+            Some(recorded.as_path())
+        );
+    }
+
+    /// 旧行无记录时回退 -o；两者都没有 -> None（driver 用配置默认目录）。
+    #[test]
+    fn retry_dir_falls_back_to_flag_then_none() {
+        let flag = PathBuf::from("m34-out");
+        assert_eq!(retry_dir(None, Some(flag.as_path())), Some(flag.as_path()));
+        assert_eq!(retry_dir(None, None), None);
     }
 
     #[test]

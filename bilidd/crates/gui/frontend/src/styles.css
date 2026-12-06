@@ -3,6 +3,22 @@
    本文件只消费 var(--*)，不写死颜色。Naive 组件主题见 naive-theme.ts。 */
 @import "./styles/tokens.css";
 
+/* 文本安全派生色（WCAG AA 4.5:1）：把强调/状态色向 ink 混合压暗，仅用于「文字」；
+   图形/点缀/进度仍用原令牌保持 B 站蓝观感。ink 恒为最高对比中性色，
+   故同一 color-mix 公式在浅（压暗）深（提亮）两套都自动达标，不改 theme.json 源。
+   配比经对比度核算：accent 58%+ink 42% 在最浅合成底（如 tint 行上的 info 标签）≥4.68:1；
+   paused 65%+ink 35% ≥4.86:1。 */
+:root {
+  --accent-ink: color-mix(in srgb, var(--accent) 58%, var(--ink));
+  --status-active-ink: var(--accent-ink);
+  --status-queued-ink: var(--ink-2);
+  --status-paused-ink: color-mix(in srgb, var(--status-paused) 65%, var(--ink));
+  /* 下列状态色本身已达标，文本直接复用原令牌。 */
+  --status-merging-ink: var(--status-merging);
+  --status-completed-ink: var(--status-completed);
+  --status-failed-ink: var(--status-failed);
+}
+
 *,
 *::before,
 *::after {
@@ -32,7 +48,7 @@ button {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 :focus-visible {
@@ -228,7 +244,7 @@ a {
 .page-sub {
   margin: 3px 0 0;
   font-size: 11.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 /* ---------- 共享表单类 ---------- */

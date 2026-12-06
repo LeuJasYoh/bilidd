@@ -180,7 +180,10 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
           <div class="s-title">批量并发 <NTag size="small" :bordered="false">会话默认</NTag></div>
           <div class="s-desc">1–3（driver 风控保守上限）；随批量入队 opts 发送。</div>
         </div>
-        <div class="s-control"><NInputNumber v-model:value="session.concurrency" size="small" :min="1" :max="3" class="s-num" aria-label="批量并发" /></div>
+        <div class="s-control"><NInputNumber v-model:value="session.concurrency" size="small" :min="1" :max="3" class="s-num" aria-label="批量并发">
+              <template #add-icon><Icon name="plus" :size="12" /><span class="visually-hidden">增加</span></template>
+              <template #minus-icon><Icon name="minus" :size="12" /><span class="visually-hidden">减少</span></template>
+            </NInputNumber></div>
       </div>
       <div class="s-row">
         <div class="s-info">
@@ -188,7 +191,10 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
           <div class="s-desc">0 = 不限速；单位 MiB/s（后端按 B/s 落盘）。下次启动生效。</div>
         </div>
         <div class="s-control s-control-row">
-          <NInputNumber v-model:value="limitDraft" size="small" :min="0" :max="100" class="s-num" aria-label="全局限速" @blur="commitLimit" />
+          <NInputNumber v-model:value="limitDraft" size="small" :min="0" :max="100" class="s-num" aria-label="全局限速" @blur="commitLimit">
+              <template #add-icon><Icon name="plus" :size="12" /><span class="visually-hidden">增加</span></template>
+              <template #minus-icon><Icon name="minus" :size="12" /><span class="visually-hidden">减少</span></template>
+            </NInputNumber>
           <NButton size="small" quaternary :disabled="configState.rows.limit_rate?.source !== 'file'" @click="setConfig('limit_rate', null)">重置</NButton>
         </div>
       </div>
@@ -434,7 +440,7 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
   margin: 10px 0 2px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .s-row {
@@ -467,7 +473,7 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
 .s-desc {
   margin-top: 2px;
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .s-path {
@@ -480,7 +486,7 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
 }
 
 .s-preview {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .s-control {
@@ -518,7 +524,7 @@ function sourceTag(key: string): { text: string; type: "info" | "default" } {
 }
 
 .dir-option.active {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 @media (max-width: 720px) {

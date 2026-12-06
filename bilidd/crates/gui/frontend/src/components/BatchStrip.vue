@@ -70,7 +70,7 @@ defineProps<{ info: BatchInfo }>();
   flex: none;
   font-size: 12px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .bs-current {
@@ -79,7 +79,7 @@ defineProps<{ info: BatchInfo }>();
   gap: 8px;
   margin: 0;
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   min-width: 0;
 }
 

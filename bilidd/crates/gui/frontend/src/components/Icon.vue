@@ -33,6 +33,7 @@ const icons: Record<string, Prim[]> = {
   info: [{ tag: "circle", attrs: { cx: 12, cy: 12, r: 9 } }, p("M12 11v5M12 8h.01")],
   link: [p("M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"), p("M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7")],
   plus: [p("M12 5v14M5 12h14")],
+  minus: [p("M5 12h14")],
   tv: [{ tag: "rect", attrs: { x: 2, y: 7, width: 20, height: 14, rx: 3 } }, p("m7 3 5 4 5-4")],
   crown: [p("M3 8l4 4 5-7 5 7 4-4-2 11H5z", { fill: "currentColor", stroke: "none" })],
   clock: [{ tag: "circle", attrs: { cx: 12, cy: 12, r: 9 } }, p("M12 7v5l3 2")],

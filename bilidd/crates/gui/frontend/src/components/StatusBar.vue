@@ -44,7 +44,7 @@ const ffmpegText = computed(() => {
   padding: 4px 12px;
   border-top: 1px solid var(--stroke);
   background: var(--layer);
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }

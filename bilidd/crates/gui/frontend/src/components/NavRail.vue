@@ -14,28 +14,26 @@ const items: { id: ViewId; label: string; icon: string }[] = [
   { id: "settings", label: "设置", icon: "settings" },
 ];
 
-function linkLabel(id: ViewId, label: string): string {
-  if (id === "tasks" && activeCount.value > 0) return `任务，${activeCount.value} 个运行中`;
-  return label;
-}
 </script>
 
 <template>
   <nav class="rail" aria-label="主导航">
     <ul class="rail-list">
       <li v-for="it in items" :key="it.id">
+        <!-- 名称由内容提供（不用 aria-label）：标签在前、图标在后，CSS order 保持图标在上的视觉。
+             徽标数字不 aria-hidden，使其同时进入可见文本与可访问名称且同序，
+             末尾视觉隐藏「个运行中」补足语义 → 避免 label-content-name-mismatch。 -->
         <a
           class="rail-link"
           :href="'#' + it.id"
           :aria-current="it.id === currentView ? 'page' : undefined"
-          :aria-label="linkLabel(it.id, it.label)"
           @click.prevent="navigate(it.id)"
         >
+          <span class="rail-label">{{ it.label }}</span>
           <span class="rail-icon">
             <Icon :name="it.icon" :size="20" />
-            <span v-if="it.id === 'tasks' && activeCount > 0" class="rail-badge tabular" aria-hidden="true">{{ activeCount }}</span>
+            <span v-if="it.id === 'tasks' && activeCount > 0" class="rail-badge tabular">{{ activeCount }}<span class="visually-hidden"> 个运行中</span></span>
           </span>
-          <span class="rail-label">{{ it.label }}</span>
         </a>
       </li>
     </ul>
@@ -49,7 +47,7 @@ function linkLabel(id: ViewId, label: string): string {
         @update:show="(v: boolean) => setOverlay('account', v)"
       >
         <template #trigger>
-          <button type="button" class="account-btn" :aria-label="`账号：${account.uname}，点击打开账号菜单`">
+          <button type="button" class="account-btn" :title="`账号：${account.uname}，打开账号菜单`">
             <span class="avatar avatar--on">
               {{ account.uname.slice(0, 1) }}
             </span>
@@ -69,7 +67,7 @@ function linkLabel(id: ViewId, label: string): string {
           </NButton>
         </div>
       </NPopover>
-      <button v-else type="button" class="account-btn" aria-label="未登录，点击登录" @click="loginOpen = true">
+      <button v-else type="button" class="account-btn" title="未登录，点击登录" @click="loginOpen = true">
         <span class="avatar avatar--off"><Icon name="user" :size="16" /></span>
         <span class="account-name">未登录</span>
       </button>
@@ -118,7 +116,7 @@ function linkLabel(id: ViewId, label: string): string {
 
 .rail-link[aria-current="page"] {
   background: var(--control);
-  color: var(--accent);
+  color: var(--accent-ink);
   box-shadow: inset 0 0 0 1px var(--stroke);
 }
 
@@ -139,6 +137,7 @@ function linkLabel(id: ViewId, label: string): string {
   position: relative;
   display: grid;
   place-items: center;
+  order: -1; /* DOM 标签在前（名称同序），视觉仍图标在上 */
 }
 
 .rail-badge {
@@ -238,7 +237,7 @@ function linkLabel(id: ViewId, label: string): string {
 .account-pop-mid {
   margin: 0;
   font-size: 11.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 /* 窄窗收纯图标（设计 §6：FOLD→ICONS）。 */

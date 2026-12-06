@@ -413,15 +413,15 @@ onMounted(async () => {
       <div class="global-options">
         <div class="opt">
           <span class="field-label">画质偏好（全局）</span>
-          <NSelect v-model:value="prefQnModel" size="small" :options="qnOptions" @update:show="(v: boolean) => setOverlay('g-qn', v)" />
+          <NSelect v-model:value="prefQnModel" size="small" :options="qnOptions" aria-label="画质偏好（全局）" @update:show="(v: boolean) => setOverlay('g-qn', v)" />
         </div>
         <div class="opt">
           <span class="field-label">编码</span>
-          <NSelect v-model:value="dl.prefCodec" size="small" :options="CODEC_OPTIONS" @update:show="(v: boolean) => setOverlay('g-codec', v)" />
+          <NSelect v-model:value="dl.prefCodec" size="small" :options="CODEC_OPTIONS" aria-label="编码偏好（全局）" @update:show="(v: boolean) => setOverlay('g-codec', v)" />
         </div>
         <div class="opt">
           <span class="field-label">音质</span>
-          <NSelect v-model:value="dl.prefAudio" size="small" :options="AUDIO_OPTIONS" @update:show="(v: boolean) => setOverlay('g-audio', v)" />
+          <NSelect v-model:value="dl.prefAudio" size="small" :options="AUDIO_OPTIONS" aria-label="音质偏好（全局）" @update:show="(v: boolean) => setOverlay('g-audio', v)" />
         </div>
       </div>
 
@@ -429,23 +429,26 @@ onMounted(async () => {
       <div class="batch-options">
         <div class="opt opt-narrow">
           <span class="field-label">并发</span>
-          <NInputNumber v-model:value="session.concurrency" size="small" :min="1" :max="3" />
+          <NInputNumber v-model:value="session.concurrency" size="small" :min="1" :max="3" aria-label="并发">
+            <template #add-icon><Icon name="plus" :size="12" /><span class="visually-hidden">增加</span></template>
+            <template #minus-icon><Icon name="minus" :size="12" /><span class="visually-hidden">减少</span></template>
+          </NInputNumber>
         </div>
         <div class="opt opt-wide">
           <span class="field-label">命名模板</span>
-          <NInput v-model:value="session.nameTemplate" size="small" />
+          <NInput v-model:value="session.nameTemplate" size="small" aria-label="命名模板" />
         </div>
         <div class="opt opt-switch">
           <span class="field-label">按列表建子目录</span>
-          <NSwitch v-model:value="session.listSubdir" size="small" />
+          <NSwitch v-model:value="session.listSubdir" size="small" aria-label="按列表建子目录" />
         </div>
         <div class="opt opt-switch">
           <span class="field-label">按 UP 主建子目录</span>
-          <NSwitch v-model:value="session.ownerSubdir" size="small" />
+          <NSwitch v-model:value="session.ownerSubdir" size="small" aria-label="按 UP 主建子目录" />
         </div>
         <div class="opt opt-switch">
           <span class="field-label">跳过已完成</span>
-          <NSwitch v-model:value="session.skipCompleted" size="small" @update:value="recheckDownloaded" />
+          <NSwitch v-model:value="session.skipCompleted" size="small" aria-label="跳过已完成" @update:value="recheckDownloaded" />
         </div>
       </div>
       <div class="batch-preview-rows">
@@ -534,12 +537,12 @@ onMounted(async () => {
 
 .sample-label {
   font-size: 11.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   margin-right: 4px;
 }
 
 .sample-btn {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .hint-card {
@@ -568,13 +571,13 @@ onMounted(async () => {
 .hint-list code {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .hint-note {
   margin: 10px 0 0;
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .preview-head {
@@ -602,11 +605,11 @@ onMounted(async () => {
   gap: 5px;
   margin: 6px 0 0;
   font-size: 11.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .dot-sep {
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .preview-tags {
@@ -632,7 +635,7 @@ onMounted(async () => {
 .section-note {
   font-size: 11px;
   font-weight: 400;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 /* 真实返回流（视频高亮 accent 描边；音频次级）。 */
@@ -668,7 +671,7 @@ onMounted(async () => {
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -755,13 +758,13 @@ onMounted(async () => {
 }
 
 .dir-option.active {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .dir-pop-note {
   margin: 6px 0 0;
   font-size: 10.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .filename-row {
@@ -776,7 +779,7 @@ onMounted(async () => {
   min-width: 0;
   font-family: var(--font-mono);
   font-size: 11.5px;
-  color: var(--accent);
+  color: var(--accent-ink);
   overflow-wrap: anywhere;
 }
 
@@ -792,7 +795,7 @@ onMounted(async () => {
 
 .template-hint {
   font-size: 10.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .preview-footer {
@@ -821,7 +824,7 @@ onMounted(async () => {
 }
 
 .bi-index {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: 11.5px;
 }
 
@@ -841,16 +844,16 @@ onMounted(async () => {
 .bi-sub {
   margin-top: 1px;
   font-size: 10.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .bi-na {
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .bi-date {
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .fail-alert {

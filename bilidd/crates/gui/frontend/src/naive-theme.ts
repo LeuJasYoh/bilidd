@@ -43,6 +43,10 @@ function build(mode: Mode): GlobalThemeOverrides {
   const ink = c(mode, "ink");
   const ink2 = c(mode, "ink-2");
   const ink3 = c(mode, "ink-3");
+  // 文本安全派生色（与 styles.css 的 --accent-ink/--status-paused-ink 同配比）：
+  // 强调/暂停色向 ink 混合压暗，仅用于文字，达 WCAG AA；图形仍用原色。
+  const accentText = mix(accent, ink, 0.42);
+  const pausedText = mix(warning, ink, 0.35);
   const stroke = c(mode, "stroke");
   const strokeStrong = c(mode, "stroke-strong");
   const layer = c(mode, "layer");
@@ -82,7 +86,7 @@ function build(mode: Mode): GlobalThemeOverrides {
       textColor2: ink2,
       textColor3: ink3,
       textColorDisabled: ink3,
-      placeholderColor: ink3,
+      placeholderColor: ink2,
       placeholderColorDisabled: ink3,
       borderColor: stroke,
       dividerColor: stroke,
@@ -187,7 +191,7 @@ function build(mode: Mode): GlobalThemeOverrides {
       colorDisabled: layerStrong,
       textColor: ink,
       textColorDisabled: ink3,
-      placeholderColor: ink3,
+      placeholderColor: ink2,
       placeholderColorDisabled: ink3,
       caretColor: accent,
       heightSmall: "26px",
@@ -221,7 +225,7 @@ function build(mode: Mode): GlobalThemeOverrides {
       colorDisabled: layerStrong,
       textColor: ink,
       textColorDisabled: ink3,
-      placeholderColor: ink3,
+      placeholderColor: ink2,
       placeholderColorDisabled: ink3,
       arrowColor: ink3,
       arrowColorHover: ink2,
@@ -242,7 +246,7 @@ function build(mode: Mode): GlobalThemeOverrides {
       optionColorActive: alpha(accent, mode === "light" ? 0.1 : 0.16),
       optionColorActivePending: alpha(accent, mode === "light" ? 0.14 : 0.22),
       optionTextColor: ink,
-      optionTextColorActive: accent,
+      optionTextColorActive: accentText,
       optionTextColorPending: ink,
       optionCheckColor: accent,
       loadingColor: accent,
@@ -318,6 +322,10 @@ function build(mode: Mode): GlobalThemeOverrides {
       fontSizeSmall: "11px",
       fontSizeMedium: "12px",
       textColor: ink2,
+      // 类型标签文字用文本安全色（原 info/primary=accent、warning=paused 在浅底不足 4.5:1）。
+      textColorInfo: accentText,
+      textColorPrimary: accentText,
+      textColorWarning: pausedText,
       border: `1px solid ${stroke}`,
       colorBordered: layerStrong,
     },
@@ -394,7 +402,7 @@ function build(mode: Mode): GlobalThemeOverrides {
       tabFontSizeLarge: "14px",
       tabTextColorSegment: ink2,
       tabTextColorHoverSegment: ink,
-      tabTextColorActiveSegment: accent,
+      tabTextColorActiveSegment: accentText,
       tabTextColorDisabledSegment: ink3,
       tabColorSegment: layerStrong,
       tabBorderColorSegment: stroke,
@@ -402,10 +410,10 @@ function build(mode: Mode): GlobalThemeOverrides {
       panePaddingMedium: "16px 0 0 0",
     },
     Empty: {
-      textColor: ink3,
+      textColor: ink2,
       iconColor: ink3,
       fontSize: "13px",
-      extraTextColor: ink3,
+      extraTextColor: ink2,
       iconSize: "40px",
     },
     Spin: {
@@ -431,7 +439,7 @@ function build(mode: Mode): GlobalThemeOverrides {
     },
     Divider: {
       color: stroke,
-      textColor: ink3,
+      textColor: ink2,
       fontSize: "12px",
       fontWeight: "400",
     },

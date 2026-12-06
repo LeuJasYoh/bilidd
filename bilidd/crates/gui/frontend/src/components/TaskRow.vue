@@ -10,7 +10,7 @@ import CoverPlaceholder from "./CoverPlaceholder.vue";
 import Icon from "./Icon.vue";
 import ProgressBar from "./ProgressBar.vue";
 import type { TaskRow } from "../ipc/types";
-import { toneVar } from "../utils/status";
+import { toneTextVar, toneVar } from "../utils/status";
 import { clockFromUnix } from "../utils/datetime";
 
 export type RowAction =
@@ -135,7 +135,7 @@ const openFileTip = computed(() => {
     <td class="col-status">
       <div class="status-line">
         <span class="status-dot" :style="{ background: colorVar }" aria-hidden="true"></span>
-        <span class="status-label" :style="{ color: colorVar }">{{ task.status_text }}</span>
+        <span class="status-label" :style="{ color: toneTextVar(task.tone) }">{{ task.status_text }}</span>
       </div>
       <NTooltip v-if="statusSub && statusSub.reason" trigger="hover">
         <template #trigger>
@@ -218,7 +218,7 @@ const openFileTip = computed(() => {
 .list-tag {
   flex: none;
   max-width: 140px;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
@@ -232,7 +232,7 @@ const openFileTip = computed(() => {
   margin-top: 2px;
   overflow: hidden;
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -300,7 +300,7 @@ const openFileTip = computed(() => {
   margin-top: 2px;
   overflow: hidden;
   font-size: 10.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

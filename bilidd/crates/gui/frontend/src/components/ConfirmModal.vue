@@ -4,6 +4,7 @@
 import { nextTick, ref, watch } from "vue";
 import { NButton, NModal } from "naive-ui";
 import { setOverlay } from "../stores/ui";
+import { fixCardHeadingLevel } from "../utils/a11y";
 
 const props = withDefaults(
   defineProps<{
@@ -60,6 +61,7 @@ function confirm(): void {
     :auto-focus="false"
     size="small"
     @update:show="close"
+    @after-enter="fixCardHeadingLevel()"
   >
     <p class="confirm-body">{{ body }}</p>
     <p v-if="hint" class="confirm-hint">{{ hint }}</p>
@@ -82,7 +84,7 @@ function confirm(): void {
 .confirm-hint {
   margin: 8px 0 0;
   font-size: 11.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 .confirm-footer {
   display: flex;

@@ -125,10 +125,10 @@
       "settle": true
     },
     {
-      "note": "axe-core 语义/对比度扫描（可选，gate=false 只记录不判失败）",
+      "note": "axe-core 语义/对比度扫描（gate=true：critical/serious 判失败，G5b 修复后应清零）",
       "axe": {
         "label": "settings",
-        "gate": false
+        "gate": true
       }
     }
   ]

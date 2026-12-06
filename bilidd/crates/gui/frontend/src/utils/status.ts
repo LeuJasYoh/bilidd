@@ -7,6 +7,11 @@ export function toneVar(tone: StatusTone): string {
   return `var(--status-${tone})`;
 }
 
+/** 状态「文字」用文本安全色（styles.css 派生，达 WCAG AA）；圆点等图形仍用 toneVar 原色。 */
+export function toneTextVar(tone: StatusTone): string {
+  return `var(--status-${tone}-ink)`;
+}
+
 /** 状态筛选选项（UI 文案；计数来自后端 aggregate/当前行）。 */
 export const STATUS_FILTERS: { value: TaskStatus; label: string }[] = [
   { value: "Queued", label: "排队中" },

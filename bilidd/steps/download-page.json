@@ -92,6 +92,13 @@
       "capture": "download-preview"
     },
     {
+      "note": "axe-core 扫描（单视频预览态，gate=true）",
+      "axe": {
+        "label": "download-preview",
+        "gate": true
+      }
+    },
+    {
       "note": "打开画质偏好下拉（真实 NSelect，弹出层登记到 overlay 冻结源）",
       "control": {
         "js": "var sel = document.querySelector('.download-page .pref-row .n-select'); if (!sel) throw new Error('缺画质偏好'); var trigger = sel.querySelector('.n-base-selection, .n-select-trigger, .n-base-select-selector'); if (!trigger) throw new Error('缺下拉触发器'); trigger.click(); return true;"
@@ -191,6 +198,13 @@
     {
       "note": "批量清单截图",
       "capture": "download-batch"
+    },
+    {
+      "note": "axe-core 扫描（批量清单态，gate=true）",
+      "axe": {
+        "label": "download-batch",
+        "gate": true
+      }
     }
   ]
 }

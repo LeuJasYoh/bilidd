@@ -11,6 +11,7 @@ import {
   cookieLogin, importCredentials, qr, simulateScan, startQr, stopQr,
 } from "../stores/account";
 import { loginOpen, setOverlay } from "../stores/ui";
+import { fixCardHeadingLevel } from "../utils/a11y";
 
 const tab = ref<"qr" | "cookie" | "import">("qr");
 const cookieText = ref("");
@@ -83,6 +84,11 @@ const qrNote = computed(() =>
     ? `二维码 ${qr.expiresInSeconds || 180} 秒有效 · 凭证仅保存在本地数据目录`
     : "演示二维码 · 非真实凭证 · 30 秒后过期",
 );
+
+// Naive NCard 头部 role="heading" 缺 aria-level（库缺陷）：进场后补，视觉零改动。
+function onAfterEnter(): void {
+  fixCardHeadingLevel();
+}
 </script>
 
 <template>
@@ -95,6 +101,7 @@ const qrNote = computed(() =>
     :bordered="false"
     :mask-closable="false"
     size="small"
+    @after-enter="onAfterEnter"
   >
     <NTabs v-model:value="tab" type="segment" size="small" animated>
       <NTabPane name="qr" tab="扫码登录">
@@ -262,13 +269,13 @@ const qrNote = computed(() =>
 }
 
 .qr-demo {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .qr-note {
   margin: 0;
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .cookie-wrap {
@@ -281,7 +288,7 @@ const qrNote = computed(() =>
 .cookie-note {
   margin: 0;
   font-size: 11.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 @media (forced-colors: active) {

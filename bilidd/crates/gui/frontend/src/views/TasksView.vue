@@ -504,7 +504,7 @@ function sortIcon(key: SortKey): string {
 
 .aggregate-label {
   font-size: 12px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .aggregate-percent {
@@ -573,7 +573,7 @@ function sortIcon(key: SortKey): string {
   padding: 2px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--status-paused) 10%, transparent);
-  color: var(--status-paused);
+  color: var(--status-paused-ink);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -595,14 +595,14 @@ function sortIcon(key: SortKey): string {
 .batch-count {
   font-size: 12px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
   margin-right: 4px;
 }
 
 .batch-hint {
   margin-left: auto;
   font-size: 10.5px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .table-wrap {

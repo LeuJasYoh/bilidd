@@ -487,7 +487,13 @@ try {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       try {
         rmSync(appDir, { recursive: true, force: true });
-        rmSync(dataDir, { recursive: true, force: true });
+        // 用户提供的 --data-dir（真实凭证/任务库/config）只清测试 WebView2 profile，
+        // 绝不删整个数据根；仅默认测试数据根（outDir/data）才整体删除。
+        if (options.dataDir) {
+          rmSync(join(dataDir, 'webview2'), { recursive: true, force: true });
+        } else {
+          rmSync(dataDir, { recursive: true, force: true });
+        }
         break;
       } catch {
         await sleep(150);

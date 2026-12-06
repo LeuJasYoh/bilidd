@@ -16,9 +16,12 @@ const props = withDefaults(
 );
 
 const failed = ref(false);
-watch(() => props.src, () => { failed.value = false; });
+// B站 view 返回的封面是 http://i*.hdslb.com（明文）；WebView2 混合内容 + CSP 会拦截，
+// 统一升级 https（图床支持 https），与 tauri.conf img-src https://*.hdslb.com 一致。
+const normalizedSrc = computed(() => (props.src ? props.src.replace(/^http:/i, "https:") : null));
+watch(normalizedSrc, () => { failed.value = false; });
 
-const showImage = computed(() => Boolean(props.src) && !failed.value);
+const showImage = computed(() => Boolean(normalizedSrc.value) && !failed.value);
 
 const palette = ["--accent", "--brand", "--status-merging", "--status-active", "--status-paused", "--status-completed"];
 
@@ -48,7 +51,7 @@ const iconSize = computed(() => Math.round(Math.min(props.w, props.h) * 0.36));
     <img
       v-if="showImage"
       class="cover-img"
-      :src="src ?? undefined"
+      :src="normalizedSrc ?? undefined"
       alt=""
       loading="lazy"
       referrerpolicy="no-referrer"

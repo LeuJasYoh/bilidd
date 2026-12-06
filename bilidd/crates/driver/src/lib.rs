@@ -32,10 +32,12 @@
 //! stanzhai-bilidown（GPL-3.0）只借设计不抄代码；yt-dlp（Unlicense）的分块/
 //! 容器规则等可借鉴点已在各模块注释标注。本 crate 全部自研实现。
 
+mod batch;
 mod config;
 mod download;
 mod filename;
 mod muxer;
+mod naming;
 mod probe;
 mod progress;
 
@@ -45,11 +47,26 @@ use std::sync::Arc;
 use contract::{Error, MediaKind, ResolvedMedia, Result, TaskIdentity};
 use engine::{DownloadControl, Engine, RangeTransport};
 use net::{ClientOptions, HttpClient, WbiKeyStore, WbiSigner};
-use resolver::{BiliApi, HttpApi, LinkTarget, MediaSummary, ResolveOptions, Resolver, ViewInfo};
+use resolver::{
+    BiliApi, BoxFuture, HttpApi, LinkTarget, ListApi, ListOptions, ListPage, ListResolver,
+    MediaSummary, ResolveOptions, Resolver, ViewInfo,
+};
 use session::{CredentialStore, LoginService, NetSessionHttp, SessionHttp};
 use store::TaskStore;
 
 pub use config::{default_data_dir, DriverConfig, VaultBackend, DEFAULT_MAX_RE_RESOLVE};
+// 批量编排（M3-2）：CLI 只依赖 driver，批量类型全部经门面重导出。
+pub use batch::{
+    BatchCallback, BatchEvent, BatchEventKind, BatchItemRef, BatchItemReport, BatchOptions,
+    BatchOutcome, BatchReport, BatchStatus, DEFAULT_BATCH_CONCURRENCY, MAX_BATCH_CONCURRENCY,
+};
+// 命名模板纯函数（CLI 可提前校验/预览；批量内部同一套实现）。
+pub use naming::{
+    format_pubdate_date, render_final_stem, render_name_template, validate_name_template,
+    NameContext, NAME_PLACEHOLDERS,
+};
+// 列表解析结果的类型/选项：download_many 入参与 resolve_list_with 选项经门面可见。
+pub use resolver::{classify_list, ListItem, ListItemKind, ListTarget, MediaList};
 // 代理模式属于"可配置入口"，经门面重导出，CLI 仍只依赖 driver。
 pub use filename::sanitize_stem;
 // 交付重名策略（CLI --on-conflict 的映射目标）。
@@ -88,6 +105,10 @@ pub struct Driver<A: BiliApi = HttpApi> {
     control: DownloadControl,
     probe: Arc<dyn ProbeStrategy>,
     muxer: Arc<dyn MuxStrategy>,
+    /// 列表解析接缝（生产 = HttpApi 包共享 HttpClient；测试可注入脚本化桩）。
+    list_api: Arc<dyn ListApi>,
+    /// 列表默认分页选项（生产 2s 节流；测试 no_throttle）。
+    list_options: ListOptions,
 }
 
 impl Driver<HttpApi> {
@@ -110,7 +131,9 @@ impl Driver<HttpApi> {
         }
         let http = HttpClient::new(options)?;
         let store = TaskStore::open(&config.task_db_path)?;
-        let api = HttpApi::new(http.clone(), Some(signer));
+        let api = HttpApi::new(http.clone(), Some(signer.clone()));
+        // 列表能力走同一个共享 HttpClient：限速/熔断/WBI host 门禁对列表请求同样生效。
+        let list_api: Arc<dyn ListApi> = Arc::new(HttpApi::new(http.clone(), Some(signer)));
         let resolver = Resolver::with_options(
             api,
             ResolveOptions {
@@ -138,7 +161,7 @@ impl Driver<HttpApi> {
             config.conflict,
         ));
         let session_http: Arc<dyn SessionHttp> = Arc::new(NetSessionHttp::new(http.clone()));
-        Ok(Self::with_parts(
+        let mut driver = Self::with_parts(
             config,
             http,
             session_http,
@@ -147,7 +170,9 @@ impl Driver<HttpApi> {
             transport,
             probe,
             muxer,
-        ))
+        );
+        driver.list_api = list_api;
+        Ok(driver)
     }
 }
 
@@ -169,6 +194,9 @@ impl<A: BiliApi> Driver<A> {
     ) -> Self {
         let control = DownloadControl::new();
         let engine = Engine::with_control(config.engine.clone(), transport, control.clone());
+        // 默认列表实现：共享同一 HttpClient（既有 8 参接缝的测试不用列表能力，
+        // 需要时用 with_list_api 注入离线桩）。
+        let list_api: Arc<dyn ListApi> = Arc::new(HttpApi::new(http.clone(), None));
         Self {
             config,
             http,
@@ -179,6 +207,8 @@ impl<A: BiliApi> Driver<A> {
             control,
             probe,
             muxer,
+            list_api,
+            list_options: ListOptions::default(),
         }
     }
 
@@ -200,6 +230,18 @@ impl<A: BiliApi> Driver<A> {
     /// 下载控制句柄（跨 download 调用持有 pause/resume/cancel）。
     pub fn control(&self) -> &DownloadControl {
         &self.control
+    }
+
+    /// 注入列表 API 接缝（测试离线桩；生产 Driver::new 已注入共享 HttpClient 实现）。
+    pub fn with_list_api(mut self, api: Arc<dyn ListApi>) -> Self {
+        self.list_api = api;
+        self
+    }
+
+    /// 覆盖列表默认分页选项（生产默认 2s 节流；测试用 ListOptions::no_throttle）。
+    pub fn with_list_options(mut self, options: ListOptions) -> Self {
+        self.list_options = options;
+        self
     }
 
     // ---------- 登录 ----------
@@ -313,6 +355,26 @@ impl<A: BiliApi> Driver<A> {
         self.resolver.describe(input).await
     }
 
+    // ---------- 列表（M3-2 批量） ----------
+
+    /// 列表链接/裸列表 ID -> MediaList（经 ListResolver，默认 2s 页间隔）。
+    ///
+    /// 失败语义同 M3-1：**首页失败原样上抛**（contract 三分类）；后续页失败降级为
+    /// `MediaList.warnings` 并保留已得条目；跨页已去重。批量下载前先用本方法
+    /// 预览/确认，确认后把 MediaList 交给 download_many（不重复翻页）。
+    pub async fn resolve_list(&self, input: &str) -> Result<MediaList> {
+        self.resolve_list_with(input, self.list_options.clone())
+            .await
+    }
+
+    /// 指定列表选项的版本（测试 `ListOptions::no_throttle` / CLI 自定义页间隔）。
+    pub async fn resolve_list_with(&self, input: &str, options: ListOptions) -> Result<MediaList> {
+        let api = SharedListApi(Arc::clone(&self.list_api));
+        ListResolver::with_options(api, options)
+            .collect(input)
+            .await
+    }
+
     // ---------- 下载 ----------
 
     /// 解析结果 -> 下载合并落盘，返回交付文件路径。
@@ -325,7 +387,40 @@ impl<A: BiliApi> Driver<A> {
         out_dir: Option<&Path>,
         on_event: Option<ProgressCallback>,
     ) -> Result<PathBuf> {
-        download::download(self, media, out_dir, on_event).await
+        download::download(self, media, out_dir, None, on_event).await
+    }
+
+    /// 带自定义交付主干的下载（批量命名模板用；既有 download 行为不变）。
+    ///
+    /// final_stem 只覆盖**主干**（这里会再净化一次，空则兜底任务 id）；
+    /// 扩展名/容器决策、重名策略、临时文件、断点续传与 ReResolve 闭环全部沿用
+    /// download 的既有路径。
+    pub async fn download_with_stem(
+        &self,
+        media: &ResolvedMedia,
+        out_dir: Option<&Path>,
+        final_stem: &str,
+        on_event: Option<ProgressCallback>,
+    ) -> Result<PathBuf> {
+        download::download(self, media, out_dir, Some(final_stem), on_event).await
+    }
+
+    // ---------- 批量（M3-2） ----------
+
+    /// 批量下载已解析列表：逐条 resolve -> 限并发下载 -> 汇总报告。
+    ///
+    /// 语义见 batch 模块文档：并发 1..=3、已完成跳过、单项失败隔离、共享 control
+    /// 的批量暂停/取消、命名模板与目录分层、批量进度事件聚合。**单项错误不返回
+    /// Err**（进报告 `BatchOutcome::Failed`）；只有配置错误（命名模板非法）与
+    /// 批量输出目录创建失败才 Err。
+    pub async fn download_many(
+        &self,
+        list: &MediaList,
+        out_dir: Option<&Path>,
+        options: BatchOptions,
+        on_event: Option<BatchCallback>,
+    ) -> Result<BatchReport> {
+        batch::download_many(self, list, out_dir, options, on_event).await
     }
 
     /// 任务列表（store list_tasks 透传；completed=false 为进行中表）。
@@ -380,6 +475,49 @@ impl<A: BiliApi> Driver<A> {
         };
         verify_same_identity(identity, &media.identity)?;
         Ok(media)
+    }
+}
+
+/// `Arc<dyn ListApi>` 的本地新类型包装。
+///
+/// ListResolver 按值持有一个具体 ListApi 类型；Arc<dyn ListApi> 是外部类型，
+/// 无法在 driver 里直接实现外部 trait（孤儿规则），故用本地包装层转发。
+struct SharedListApi(Arc<dyn ListApi>);
+
+impl ListApi for SharedListApi {
+    fn fav_page(&self, media_id: u64, pn: u32) -> BoxFuture<'_, Result<ListPage>> {
+        self.0.fav_page(media_id, pn)
+    }
+
+    fn season_page(
+        &self,
+        mid: u64,
+        season_id: u64,
+        page_num: u32,
+    ) -> BoxFuture<'_, Result<ListPage>> {
+        self.0.season_page(mid, season_id, page_num)
+    }
+
+    fn series_page(&self, mid: u64, series_id: u64, pn: u32) -> BoxFuture<'_, Result<ListPage>> {
+        self.0.series_page(mid, series_id, pn)
+    }
+
+    fn space_page(
+        &self,
+        mid: u64,
+        keyword: Option<String>,
+        pn: u32,
+        dm_seed: u64,
+    ) -> BoxFuture<'_, Result<ListPage>> {
+        self.0.space_page(mid, keyword, pn, dm_seed)
+    }
+
+    fn toview_page(&self) -> BoxFuture<'_, Result<ListPage>> {
+        self.0.toview_page()
+    }
+
+    fn medialist_page(&self, biz_id: u64, cursor: Option<u64>) -> BoxFuture<'_, Result<ListPage>> {
+        self.0.medialist_page(biz_id, cursor)
     }
 }
 

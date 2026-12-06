@@ -31,11 +31,15 @@ const VIDEO_EXT: &str = "m4s";
 /// 音频临时文件扩展名。
 const AUDIO_EXT: &str = "m4a";
 
-/// 下载完整管线入口（由 Driver::download 调用）。
+/// 下载完整管线入口（由 Driver::download / Driver::download_with_stem 调用）。
+///
+/// final_stem：交付主干覆盖（None = 用媒体标题净化后兜底任务 id）。批量命名模板
+/// 只覆盖主干，容器/扩展名/重名策略仍由 mux 决定。
 pub(crate) async fn download<A: resolver::BiliApi>(
     driver: &Driver<A>,
     media: &ResolvedMedia,
     out_dir: Option<&Path>,
+    final_stem: Option<&str>,
     on_event: Option<ProgressCallback>,
 ) -> Result<PathBuf> {
     if media.files.is_empty() {
@@ -102,7 +106,7 @@ pub(crate) async fn download<A: resolver::BiliApi>(
         }
 
         // 3) 合并 + 交付 + store 收尾。
-        let spec = build_mux_spec(&current, &dir, &task_id);
+        let spec = build_mux_spec(&current, &dir, &task_id, final_stem);
         match run_mux(driver, spec, emitter.clone()).await {
             Ok(path) => {
                 driver.store.complete_task(&task_id, now_unix_i64())?;
@@ -258,14 +262,25 @@ async fn prepare_targets<A: resolver::BiliApi>(
 }
 
 /// 组装合并任务描述（容器/文件名/仅音频决策都在纯函数层）。
-fn build_mux_spec(media: &ResolvedMedia, dir: &Path, task_id: &str) -> MuxSpec {
+///
+/// final_stem 覆盖时只替换交付主干（再净化一次，空结果兜底任务 id）；扩展名与
+/// 容器决策完全不看覆盖值，行为与单任务一致。
+fn build_mux_spec(
+    media: &ResolvedMedia,
+    dir: &Path,
+    task_id: &str,
+    final_stem: Option<&str>,
+) -> MuxSpec {
     MuxSpec {
         dir: dir.to_path_buf(),
         task_id: task_id.to_owned(),
         video_ext: VIDEO_EXT.to_owned(),
         audio_ext: AUDIO_EXT.to_owned(),
         out_ext: filename::choose_container(media),
-        final_stem: filename::final_stem(media, task_id),
+        final_stem: match final_stem {
+            Some(stem) => filename::sanitize_stem(stem, task_id),
+            None => filename::final_stem(media, task_id),
+        },
         duration: media.duration.map(|seconds| seconds as f64),
         audio_only: !media.files.iter().any(|spec| spec.role == FileRole::Video),
     }

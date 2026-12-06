@@ -83,7 +83,7 @@ cli        clap 命令 + indicatif 进度（薄壳，只调 driver）
 
 ## 测试与质量
 
-- 全工作区 **797 个测试**（`cargo test --workspace` 33 个 test result 段落，含本机 ffmpeg 集成、本地 TCP mock、注入时钟），`cargo fmt --all --check` 通过。
+- 全工作区 **840 个测试**（`cargo test --workspace` 34 个 test result 段落，含本机 ffmpeg 集成、本地 TCP mock、注入时钟），`cargo fmt --all --check` 通过。
 - 单测全部离线；真实网络只出现在受控实测（见 design/M1/M2 与 CLI-收尾验收报告）。
 - CI：`.github/workflows/ci.yml`（Windows runner：fmt+test 门禁、clippy 信息性、choco ffmpeg）；仓库尚无远端，推送后 CI 才生效。
 

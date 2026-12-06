@@ -1,6 +1,8 @@
-//! 状态 → 语义色角色：前端把角色映射到 `--status-*` 设计令牌。
+//! 状态 → 语义色角色与 zh-CN 文案：前端把角色映射到 `--status-*` 设计令牌。
 //!
 //! 只描述「语义」，不出现具体颜色值（令牌在 resources/theme.json，D5）。
+//! 文案对齐 GUI demo `utils/status.ts`（排队中/下载中/已暂停/合并中/已完成/失败），
+//! 内核枚举多出的「解析中」补一条。
 
 use contract::TaskStatus;
 use serde::{Deserialize, Serialize};
@@ -49,22 +51,36 @@ pub fn tone_for(status: TaskStatus) -> StatusTone {
     }
 }
 
+/// 内核任务状态 → zh-CN 文案（对齐 demo `STATUS_META.label`）。
+pub fn label(status: TaskStatus) -> &'static str {
+    match status {
+        TaskStatus::Queued => "排队中",
+        TaskStatus::Parsing => "解析中",
+        TaskStatus::Downloading => "下载中",
+        TaskStatus::Paused => "已暂停",
+        TaskStatus::Merging => "合并中",
+        TaskStatus::Completed => "已完成",
+        TaskStatus::Failed => "失败",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const STATUSES: [TaskStatus; 7] = [
+        TaskStatus::Queued,
+        TaskStatus::Parsing,
+        TaskStatus::Downloading,
+        TaskStatus::Paused,
+        TaskStatus::Merging,
+        TaskStatus::Completed,
+        TaskStatus::Failed,
+    ];
+
     #[test]
     fn every_task_status_has_a_unique_token() {
-        let statuses = [
-            TaskStatus::Queued,
-            TaskStatus::Parsing,
-            TaskStatus::Downloading,
-            TaskStatus::Paused,
-            TaskStatus::Merging,
-            TaskStatus::Completed,
-            TaskStatus::Failed,
-        ];
-        let tokens: Vec<&str> = statuses.iter().map(|s| tone_for(*s).token()).collect();
+        let tokens: Vec<&str> = STATUSES.iter().map(|s| tone_for(*s).token()).collect();
         assert_eq!(tokens.len(), 7);
         for token in &tokens {
             assert!(
@@ -80,5 +96,17 @@ mod tests {
     fn parsing_and_downloading_share_active_tone() {
         assert_eq!(tone_for(TaskStatus::Parsing), StatusTone::Active);
         assert_eq!(tone_for(TaskStatus::Downloading), StatusTone::Active);
+    }
+
+    #[test]
+    fn every_status_has_a_non_empty_and_unique_label() {
+        let labels: Vec<&str> = STATUSES.iter().map(|s| label(*s)).collect();
+        assert!(labels.iter().all(|text| !text.is_empty()));
+        let mut unique = labels.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), STATUSES.len(), "状态文案不得重复");
+        assert_eq!(label(TaskStatus::Completed), "已完成");
+        assert_eq!(label(TaskStatus::Paused), "已暂停");
     }
 }

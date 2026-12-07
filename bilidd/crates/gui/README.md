@@ -49,7 +49,7 @@ gui.exe --data-dir D:\tmp\bilidd-test
 set BILIDD_DATA_DIR=D:\tmp\bilidd-test
 ```
 
-优先级：`--data-dir` > `BILIDD_DATA_DIR` > 平台默认（Windows: `%LOCALAPPDATA%\bilidd`）。
+优先级：`--data-dir` > `BILIDD_DATA_DIR` > 默认 exe 旁 `data/`（安装目录旁；exe 不可定位时回退 `%LOCALAPPDATA%\bilidd`）。
 
 ## G1 边界
 

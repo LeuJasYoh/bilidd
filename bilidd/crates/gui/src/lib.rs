@@ -17,7 +17,7 @@
 //! ## 测试隔离（D3/R10/G5a）
 //!
 //! identifier 编译期固定（com.bilidd.gui），隔离靠启动参数覆盖数据根：
-//! --data-dir <path> > --data-dir=<path> > BILIDD_DATA_DIR > 平台默认。
+//! --data-dir <path> > --data-dir=<path> > BILIDD_DATA_DIR > 默认数据根（安装目录旁 data/）。
 //! --fixture 用离线夹具内核（不登录、不发真实请求）；--test 配合 test-bridge
 //! feature 打开后端测试桥。业务动作仍走真实 command/状态机，bridge 只驱动状态+读取。
 //!

@@ -2,13 +2,13 @@
 //!
 //! 测试隔离（D3/R10）：identifier 编译期固定（com.bilidd.gui），隔离靠启动参数
 //! 覆盖数据根——优先级：--data-dir <path> > --data-dir=<path> > BILIDD_DATA_DIR
-//! > 平台默认目录。
+//! > 默认数据根（安装目录旁 data/；current_exe 失败回退旧平台目录）。
 //!
 //! 夹具模式（--fixture）：不登录、不发真实请求，内核换成 FixtureBackend + 定时
 //! 夹具事件泵，前端仍走真实 command/事件路径（G5 自动化验收用）。
 //! --test 与 test-bridge feature 配合打开后端测试桥（R10；G5 用）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 数据根环境变量（与 CLI 参数等价，便于测试/便携部署）。
 pub const DATA_DIR_ENV: &str = "BILIDD_DATA_DIR";
@@ -30,7 +30,7 @@ pub const PUMP_PAUSED_FLAG: &str = "--pump-paused";
 pub struct DataRoot(pub PathBuf);
 
 impl DataRoot {
-    /// 解析优先级：命令行 > 环境变量 > 平台默认（纯函数，便于离线单测）。
+    /// 解析优先级：命令行 > 环境变量 > 默认数据根（纯函数，便于离线单测）。
     pub fn resolve(args: &[String], env: Option<&str>) -> PathBuf {
         parse_data_dir_flag(args)
             .or_else(|| env.filter(|v| !v.trim().is_empty()).map(PathBuf::from))
@@ -101,8 +101,24 @@ fn parse_path_flag(args: &[String], flag: &str) -> Option<PathBuf> {
     None
 }
 
-/// 平台默认数据根（不依赖 tauri 的路径 API，Builder 之前也能用）。
+/// 默认数据根：安装目录（exe 所在目录）旁的 data/；卸载器默认保留该目录。
+/// 开发期（cargo run/test）即 target/debug/data；验收/试用请显式 --data-dir。
+/// 不依赖 tauri 的路径 API，Builder 之前也能用；current_exe 失败回退旧平台默认（不 panic）。
 fn default_data_root() -> PathBuf {
+    default_data_root_from_exe(std::env::current_exe().ok().as_deref())
+}
+
+/// 纯函数接缝：显式注入 exe 路径（离线单测不碰进程环境、不做 IO）。
+/// None（current_exe 失败）或路径无父目录 → 回退旧平台默认。
+fn default_data_root_from_exe(exe: Option<&Path>) -> PathBuf {
+    match exe.and_then(Path::parent) {
+        Some(dir) => dir.join("data"),
+        None => legacy_default_data_root(),
+    }
+}
+
+/// 旧平台默认（仅 current_exe 失败时兜底）：%LOCALAPPDATA%/bilidd → $HOME/.local/share/bilidd → .bilidd。
+fn legacy_default_data_root() -> PathBuf {
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         return PathBuf::from(local).join("bilidd");
     }
@@ -198,5 +214,39 @@ mod tests {
         assert!(options.fixture);
         assert!(!options.test);
         assert_eq!(options.data_root, PathBuf::from("D:\\g3"));
+    }
+
+    // ---------- 默认数据根：安装目录旁 data/ ----------
+
+    #[test]
+    fn default_data_root_is_exe_sibling_data() {
+        // tempdir + 显式 exe 路径注入（纯函数接缝，不读进程环境、不做 IO）。
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("bilidd.exe");
+        assert_eq!(
+            default_data_root_from_exe(Some(&exe)),
+            dir.path().join("data")
+        );
+    }
+
+    #[test]
+    fn default_data_root_falls_back_when_exe_unavailable() {
+        // current_exe 失败（None）或路径无父目录 → 旧平台默认，不 panic。
+        assert_eq!(default_data_root_from_exe(None), legacy_default_data_root());
+        assert_eq!(
+            default_data_root_from_exe(Some(Path::new(""))),
+            legacy_default_data_root()
+        );
+    }
+
+    #[test]
+    fn resolve_without_flag_or_env_uses_exe_sibling_data() {
+        // 测试进程里 current_exe 必可用：默认 = exe 目录/data（开发期即 target/debug/data）。
+        let expected = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("data");
+        assert_eq!(DataRoot::resolve(&args(&[]), None), expected);
     }
 }

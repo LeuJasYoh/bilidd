@@ -1,0 +1,25 @@
+{
+  "about": {
+    "title": "安装版干净环境验收（登录态→真解析→真下载合并→界面无 ffmpeg 字样）",
+    "why": "P3：NSIS 安装后的 exe 走安装目录 bundle/ 静态 ffmpeg；子进程 PATH 去除 ffmpeg 证 bundled；数据根=安装目录/data/（凭证由 lead 拷贝模拟登录态）。"
+  },
+  "window": [1024, 768],
+  "run": { "settings": { "theme": "light", "motion": "off" } },
+  "steps": [
+    { "note": "登录态（安装目录 data/ 凭证）", "eval": "return await window.__TAURI_INTERNALS__.invoke('login_status');" },
+    { "expect": { "lastEval.logged_in": true, "lastEval.mid": { "$notEmpty": true } } },
+    { "control": { "page": "download" }, "settle": true },
+    { "control": { "input": { "selector": "#dl-input textarea", "text": "https://www.bilibili.com/video/BV1Mr1ezGEva" } }, "wait": 200 },
+    { "control": { "click": ".download-page .parse-btn" }, "wait": 2500, "settle": true },
+    { "eval": "return { title: document.querySelector('.download-page .preview-title')?.textContent.trim() ?? '', error: document.querySelector('.download-page .field-error')?.textContent.trim() ?? '' };" },
+    { "expect": { "lastEval.title": { "$contains": "我乘着风飞过来" }, "lastEval.error": "" } },
+    { "note": "真下载入队 qn16（交付到 target/install-out）", "eval": "var r = await window.__TAURI_INTERNALS__.invoke('download_start', { request: { input: 'BV1Mr1ezGEva', opts: { qn: 16, out_dir: 'D:/Projects/BiliDDown/bilidd/target/install-out' } } }); window.__REAL_TASK__ = r.task_id; return r;" },
+    { "expect": { "lastEval.task_id": { "$notEmpty": true } } },
+    { "note": "等待下载+静态 ffmpeg 合并（30s）", "control": { "wait": 30000 } },
+    { "eval": "var r = await window.__TAURI_INTERNALS__.invoke('tasks_list', { completed: true }); var row = (r.rows||[]).find(function(x){ return x.task_id === window.__REAL_TASK__; }); return { found: !!row, status: row ? row.status : null, path: row ? row.path : null };" },
+    { "expect": { "lastEval.found": true, "lastEval.status": "Completed", "lastEval.path": { "$notEmpty": true } } },
+    { "control": { "page": "tasks" }, "settle": true, "capture": "install-tasks" },
+    { "eval": "return { ffmpegMention: document.body.innerText.includes('ffmpeg') };" },
+    { "expect": { "lastEval.ffmpegMention": false } }
+  ]
+}

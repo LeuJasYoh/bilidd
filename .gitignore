@@ -8,6 +8,7 @@
 /bilidd/.m0-cache/
 /bilidd/dl*/
 /bilidd/.dev-ffmpeg/
+/bilidd/vendor/
 /bilidd/*.log
 /bilidd/scripts/e2e-tools/*.log
 

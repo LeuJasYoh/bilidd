@@ -232,6 +232,22 @@ pub fn config_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CONFIG_FILE_NAME)
 }
 
+/// 默认数据根：安装目录（exe 所在目录）旁的 data/；卸载器默认保留该目录。
+/// 开发期（cargo run/test）即 target/debug/data；验收/试用请显式 --data-dir。
+/// current_exe 失败时回退旧默认 driver::default_data_dir（不 panic）。
+fn default_data_root() -> PathBuf {
+    default_data_root_from_exe(std::env::current_exe().ok().as_deref())
+}
+
+/// 纯函数接缝：显式注入 exe 路径（离线单测不碰进程环境、不做 IO）。
+/// None（current_exe 失败）或路径无父目录 → 回退旧默认。
+fn default_data_root_from_exe(exe: Option<&Path>) -> PathBuf {
+    match exe.and_then(Path::parent) {
+        Some(dir) => dir.join("data"),
+        None => driver::default_data_dir(),
+    }
+}
+
 /// 打开配置存储（原子写句柄）；IO 错误归为运行错误。
 fn open_store(path: &Path) -> Result<ConfigStore, CliError> {
     ConfigStore::open(path).map_err(CliError::Runtime)
@@ -439,10 +455,7 @@ impl Settings {
     /// - 配置损坏：备份 + 警告 + 回退默认（不崩）；
     /// - 遗留键（已删除的 ffmpeg_path）静默忽略（升级不刷警告）。
     pub fn resolve(global: &GlobalOptions) -> Result<Self, CliError> {
-        let data_dir = global
-            .data_dir
-            .clone()
-            .unwrap_or_else(driver::default_data_dir);
+        let data_dir = global.data_dir.clone().unwrap_or_else(default_data_root);
         let config_path = config_path(&data_dir);
 
         let mut warnings = Vec::new();
@@ -1031,5 +1044,48 @@ mod tests {
         let config =
             settings.driver_config(StreamPreference::default(), Some(Path::new("D:/from-cli")));
         assert_eq!(config.output_dir, PathBuf::from("D:/from-cli"));
+    }
+
+    // ---------- 默认数据根：安装目录旁 data/ ----------
+
+    #[test]
+    fn default_data_root_is_exe_sibling_data() {
+        // tempdir + 显式 exe 路径注入（纯函数接缝，不做 IO）。
+        let dir = TempDir::new("exe_default");
+        let exe = dir.path().join("bilidd.exe");
+        assert_eq!(
+            default_data_root_from_exe(Some(&exe)),
+            dir.path().join("data")
+        );
+    }
+
+    #[test]
+    fn default_data_root_falls_back_when_exe_unavailable() {
+        // current_exe 失败（None）或路径无父目录 → 旧默认，不 panic。
+        assert_eq!(default_data_root_from_exe(None), driver::default_data_dir());
+        assert_eq!(
+            default_data_root_from_exe(Some(Path::new(""))),
+            driver::default_data_dir()
+        );
+    }
+
+    #[test]
+    fn default_data_root_matches_current_exe_sibling() {
+        // 测试进程里 current_exe 必可用：默认 = exe 目录/data（开发期即 target/debug/data）。
+        let expected = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("data");
+        assert_eq!(default_data_root(), expected);
+    }
+
+    #[test]
+    fn resolve_prefers_explicit_data_dir_over_exe_default() {
+        // 显式 --data-dir（GlobalOptions.data_dir）仍然优先，不落 exe 旁默认。
+        let dir = TempDir::new("explicit_wins");
+        let settings = Settings::resolve(&global_with(dir.path())).unwrap();
+        assert_eq!(settings.data_dir, dir.path());
+        assert_eq!(settings.config_path, dir.path().join(CONFIG_FILE_NAME));
     }
 }

@@ -29,7 +29,7 @@ use driver::{ConflictResolution, ProxyMode, VaultBackend};
     long_about = None
 )]
 pub struct Cli {
-    /// 数据目录（任务库/凭证/默认输出/config.json）；默认 Windows %APPDATA%/bilidd，其它 ~/.bilidd
+    /// 数据目录（任务库/凭证/默认输出/config.json）；默认 exe 旁 data/（安装目录旁），exe 不可定位时回退平台默认
     #[arg(long, global = true, value_name = "DIR")]
     pub data_dir: Option<PathBuf>,
 
@@ -541,7 +541,7 @@ pub fn preference(qn: Option<u32>, codec: CodecChoice, audio: AudioChoice) -> St
 /// 生效值由 crate::config::Settings::resolve 合并（命令行 > 配置文件 > 默认）。
 #[derive(Debug, Clone, Default)]
 pub struct GlobalOptions {
-    /// 数据目录（None = 默认 %APPDATA%/bilidd）。
+    /// 数据目录（None = 默认 exe 旁 data/）。
     pub data_dir: Option<PathBuf>,
     /// 代理（None = 不显式指定）。
     pub proxy: Option<ProxyChoice>,

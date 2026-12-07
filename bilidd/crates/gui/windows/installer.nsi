@@ -3,7 +3,8 @@
 ;
 ; 改编自 Tauri bundler 上游模板（tauri-cli v2.13.0，MIT/Apache-2.0 双许可）：
 ;   https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi
-; 保留 bundler 渲染所需的全部 handlebars 占位符（{{...}} / {{#if}} / {{#each}}）。
+; 保留 bundler 渲染所需的全部 handlebars 占位符（双花括号表达式 / if / each 块）。
+; 注意：handlebars 连注释一起解析，注释里禁止出现双花括号字面量。
 ; 升级 Tauri CLI 时请对照同版本上游模板做 diff，只合并差异点。
 ; !include 引用的 .nsh（MUI2 / FileAssociation / console / context / dpi / process /
 ; shell / shortcuts / pages\reinstall / webview2）由 bundler 在打包时释放到渲染后的

@@ -17,23 +17,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: 安装 pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.21.0
-
-      - name: 安装 Node（前端构建缓存）
-        uses: actions/setup-node@v4
+      - name: 安装 Node 24
+        uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: bilidd/crates/gui/frontend/pnpm-lock.yaml
+
+      - name: 安装 pnpm
+        run: npm install -g pnpm@11.21.0
 
       - name: 前端构建（tauri-build 需要 frontend/dist，产物不入库）
         working-directory: bilidd/crates/gui/frontend
         run: |
           pnpm install --frozen-lockfile
           pnpm build
+
+      - name: 准备 ffmpeg payload（bundle resources 指向 vendor/，产物不入库）
+        run: node scripts/fetch-ffmpeg.mjs
 
       - name: 安装 Rust 工具链（stable + rustfmt + clippy）
         uses: dtolnay/rust-toolchain@stable

@@ -45,8 +45,8 @@ pub fn acquire_single_instance() -> bool {
 pub fn apply_test_window(window: &tauri::WebviewWindow) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOOWNERZORDER, SWP_SHOWWINDOW,
-        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_APPWINDOW,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     let Ok(hwnd) = window.hwnd() else {
@@ -56,9 +56,7 @@ pub fn apply_test_window(window: &tauri::WebviewWindow) {
     let hwnd = hwnd.0 as windows_sys::Win32::Foundation::HWND;
     unsafe {
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let ex_style = (ex_style
-            | WS_EX_NOACTIVATE as isize
-            | WS_EX_TOOLWINDOW as isize)
+        let ex_style = (ex_style | WS_EX_NOACTIVATE as isize | WS_EX_TOOLWINDOW as isize)
             & !(WS_EX_APPWINDOW as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
 

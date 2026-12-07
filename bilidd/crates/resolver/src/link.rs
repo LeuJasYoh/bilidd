@@ -313,7 +313,10 @@ mod tests {
             }
         );
         // 无 scheme 的分享短链 token。
-        assert!(matches!(classify("分享 b23.tv/abc123 给你"), Ok(LinkTarget::Short { .. })));
+        assert!(matches!(
+            classify("分享 b23.tv/abc123 给你"),
+            Ok(LinkTarget::Short { .. })
+        ));
         // 非B站链接仍拒绝（抽到第一个 URL 但域名不在白名单）。
         assert!(classify("看看 https://example.com/video/BV1xx411c7mD").is_err());
         // 纯文案无链接仍拒绝。

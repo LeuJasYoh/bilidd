@@ -193,16 +193,10 @@ pub fn classify_list(input: &str) -> Result<ListTarget> {
     };
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     if host == "b23.tv" || host == "www.b23.tv" {
-        return Err(Error::fatal(
-            0,
-            "短链未展开".to_owned(),
-        ));
+        return Err(Error::fatal(0, "短链未展开".to_owned()));
     }
     if !BILI_HOSTS.contains(&host.as_str()) {
-        return Err(Error::fatal(
-            0,
-            format!("不支持的域名：{host}"),
-        ));
+        return Err(Error::fatal(0, format!("不支持的域名：{host}")));
     }
     let segments: Vec<&str> = url
         .path_segments()
@@ -1645,7 +1639,10 @@ mod tests {
         );
         // 空间分享文案同样容错。
         let space = "UP主空间 https://space.bilibili.com/670463432/video";
-        assert!(matches!(classify_list(space).unwrap(), ListTarget::Space { .. }));
+        assert!(matches!(
+            classify_list(space).unwrap(),
+            ListTarget::Space { .. }
+        ));
     }
 
     #[test]

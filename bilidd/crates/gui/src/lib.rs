@@ -55,8 +55,8 @@ use crate::fixture::{spawn_pump, FixtureBackend, FixtureSpec};
 use crate::state::{AppState, ModeFlags, Runtime};
 
 pub use args::{
-    DataRoot, LaunchOptions, DATA_DIR_ENV, DATA_DIR_FLAG, FIXTURE_FLAG, FIXTURES_DIR_ENV,
-    FIXTURES_DIR_FLAG, PUMP_PAUSED_FLAG, TEST_FLAG,
+    DataRoot, LaunchOptions, DATA_DIR_ENV, DATA_DIR_FLAG, FIXTURES_DIR_ENV, FIXTURES_DIR_FLAG,
+    FIXTURE_FLAG, PUMP_PAUSED_FLAG, TEST_FLAG,
 };
 pub use error::{CmdResult, CommandError};
 
@@ -239,10 +239,10 @@ fn setup(app: &mut tauri::App, launch: LaunchOptions) -> Result<(), Box<dyn std:
         fixture_metas = spec.task_metas();
         fixture_batch = Some(spec.batch.clone());
         (
-            Some(Arc::new(FixtureBackend::from_fixtures(
-                data_root.clone(),
-                spec,
-            )) as Arc<dyn Backend>),
+            Some(
+                Arc::new(FixtureBackend::from_fixtures(data_root.clone(), spec))
+                    as Arc<dyn Backend>,
+            ),
             None,
         )
     } else {

@@ -128,7 +128,11 @@ impl FixtureSpec {
 }
 
 /// 严格解码 JSON 对象字段：未知字段说明夹具写错（防应用真实不会有的状态）。
-fn ensure_known_keys(value: &serde_json::Value, allowed: &[&str], what: &str) -> Result<(), String> {
+fn ensure_known_keys(
+    value: &serde_json::Value,
+    allowed: &[&str],
+    what: &str,
+) -> Result<(), String> {
     let object = value
         .as_object()
         .ok_or_else(|| format!("{what} 必须是 JSON 对象"))?;
@@ -1313,7 +1317,10 @@ mod tests {
         assert!(parse_fixtures(base_tasks, batch, "ok").is_ok());
 
         // 未知字段（应用真实不会有的状态）必须拒绝。
-        let unknown = base_tasks.replace(r#""container": null"#, r#""container": null, "surprise": 1"#);
+        let unknown = base_tasks.replace(
+            r#""container": null"#,
+            r#""container": null, "surprise": 1"#,
+        );
         let error = parse_fixtures(&unknown, batch, "bad").unwrap_err();
         assert!(error.contains("surprise"), "错误应指出字段：{error}");
 

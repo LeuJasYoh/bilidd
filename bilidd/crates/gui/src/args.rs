@@ -69,8 +69,11 @@ impl LaunchOptions {
             data_root: DataRoot::resolve(args, data_dir_env),
             fixture: args.iter().any(|arg| arg == FIXTURE_FLAG),
             test: args.iter().any(|arg| arg == TEST_FLAG),
-            fixtures_dir: parse_path_flag(args, FIXTURES_DIR_FLAG)
-                .or_else(|| fixtures_dir_env.filter(|v| !v.trim().is_empty()).map(PathBuf::from)),
+            fixtures_dir: parse_path_flag(args, FIXTURES_DIR_FLAG).or_else(|| {
+                fixtures_dir_env
+                    .filter(|v| !v.trim().is_empty())
+                    .map(PathBuf::from)
+            }),
             pump_paused: args.iter().any(|arg| arg == PUMP_PAUSED_FLAG),
         }
     }
@@ -194,7 +197,10 @@ mod tests {
         assert!(options.pump_paused);
 
         let env_only = LaunchOptions::resolve_with_env(&args(&[]), None, Some("E:\\env-fixtures"));
-        assert_eq!(env_only.fixtures_dir, Some(PathBuf::from("E:\\env-fixtures")));
+        assert_eq!(
+            env_only.fixtures_dir,
+            Some(PathBuf::from("E:\\env-fixtures"))
+        );
         assert!(!env_only.pump_paused);
 
         let equals = LaunchOptions::resolve_with_env(&args(&["--fixtures-dir=D:\\f"]), None, None);

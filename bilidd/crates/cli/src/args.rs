@@ -695,14 +695,7 @@ mod tests {
         assert_eq!(cli.vault, Some(VaultChoice::Keyring));
         assert_eq!(cli.on_conflict, Some(OnConflictChoice::Overwrite));
 
-        let cli = parse(&[
-            "bilidd",
-            "list",
-            "--vault",
-            "file",
-            "--json",
-            "--quiet",
-        ]);
+        let cli = parse(&["bilidd", "list", "--vault", "file", "--json", "--quiet"]);
         assert_eq!(cli.vault, Some(VaultChoice::File));
         assert!(cli.json);
         assert!(cli.quiet);

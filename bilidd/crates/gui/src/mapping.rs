@@ -137,12 +137,8 @@ pub fn estimated_bytes(bandwidth_bps: Option<u64>, duration_secs: Option<u64>) -
 /// 会员/播放器能力提示（8K/杜比/HDR 等高档位；无则 None）。
 pub fn quality_hint(qn: u32) -> Option<String> {
     match qn {
-        112 | 116 | 120 => {
-            Some("需大会员；无权益时自动回退".to_owned())
-        }
-        122 | 125 | 126 | 127 => {
-            Some("需大会员；部分播放器不支持".to_owned())
-        }
+        112 | 116 | 120 => Some("需大会员；无权益时自动回退".to_owned()),
+        122 | 125 | 126 | 127 => Some("需大会员；部分播放器不支持".to_owned()),
         _ => None,
     }
 }

@@ -167,7 +167,14 @@ pub fn dm_img_params(seed: u64) -> Vec<(String, String)> {
     ];
     let ornd = rng.below(514) as i64;
     // yt-dlp: scroll_top=10, scroll_left=10（get_of 默认参数）。
-    let of = [3 * 10 + 2 * 10 + ornd, 4 * 10 - 4 * 10 + 2 * ornd, ornd];
+    // 命名常量避免 clippy eq_op（4*10 - 4*10 字面量相减），语义与 yt-dlp 一致。
+    const SCROLL_TOP: i64 = 10;
+    const SCROLL_LEFT: i64 = 10;
+    let of = [
+        3 * SCROLL_TOP + 2 * SCROLL_LEFT + ornd,
+        4 * SCROLL_TOP - 4 * SCROLL_LEFT + 2 * ornd,
+        ornd,
+    ];
     let inter = format!(
         "{{\"ds\":[],\"wh\":[{},{},{}],\"of\":[{},{},{}]}}",
         wh[0], wh[1], wh[2], of[0], of[1], of[2]

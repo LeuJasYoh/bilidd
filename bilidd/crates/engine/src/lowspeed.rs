@@ -131,9 +131,7 @@ impl LowSpeedDetector {
         self.prune(end_ms);
         self.last_end_ms = Some(end_ms);
 
-        let Some(speed) = self.window_speed_bps(end_ms) else {
-            return None;
-        };
+        let speed = self.window_speed_bps(end_ms)?;
         if speed < self.config.threshold_bps {
             let window_start = self.samples.front().map(|s| s.start_ms).unwrap_or(end_ms);
             let since = *self.low_since_ms.get_or_insert(window_start);

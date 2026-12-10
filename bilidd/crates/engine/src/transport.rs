@@ -44,6 +44,11 @@ impl RangeRequest {
     pub fn len(&self) -> u64 {
         self.end.saturating_sub(self.start) + 1
     }
+
+    /// 闭区间至少含 1 字节，恒非空。
+    pub fn is_empty(&self) -> bool {
+        false
+    }
 }
 
 /// Range 响应的**元数据 + 可选响应体**。

@@ -136,6 +136,22 @@ pub fn update_data(conn: &Connection, task_id: &str, data: &str) -> rusqlite::Re
     )
 }
 
+/// 整行替换 download_task 中的已有任务（换画质/重置进度/更新元数据用）。
+pub fn replace_download_task(conn: &Connection, record: &TaskRecord) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO download_task (task_id, hash_id, title, created_time, data)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            record.task_id,
+            record.hash_id,
+            record.title,
+            record.time,
+            record.data
+        ],
+    )?;
+    Ok(())
+}
+
 /// 删除任务行。
 pub fn delete_task(conn: &Connection, table: Table, task_id: &str) -> rusqlite::Result<usize> {
     conn.execute(

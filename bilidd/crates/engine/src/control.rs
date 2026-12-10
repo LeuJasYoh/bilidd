@@ -84,6 +84,8 @@ impl GenerationToken {
 }
 
 struct ControlInner {
+    /// 可选父级控制（全局控制 → 单任务子控制；父级暂停/取消自动覆盖子级）。
+    parent: Option<Arc<ControlInner>>,
     /// 当前代数：每次状态迁移/主动失效 +1。
     generation: AtomicU64,
     /// 令牌桶/睡眠共用的中断标志（暂停或取消置位，恢复清除）。
@@ -108,6 +110,28 @@ impl ControlInner {
         self.halt
             .store(to != ControlState::Running, Ordering::SeqCst);
         true
+    }
+
+    /// 合并父级后的有效状态（Cancelled > Paused > Running）。
+    fn effective_state(&self) -> ControlState {
+        let own = *self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(parent) = &self.parent else {
+            return own;
+        };
+        match (parent.effective_state(), own) {
+            (ControlState::Cancelled, _) | (_, ControlState::Cancelled) => ControlState::Cancelled,
+            (ControlState::Paused, _) | (_, ControlState::Paused) => ControlState::Paused,
+            (ControlState::Running, ControlState::Running) => ControlState::Running,
+        }
+    }
+
+    /// 合并父级后的有效代数（任一层迁移都会使子级旧 ticket 失效）。
+    fn effective_generation(&self) -> u64 {
+        let own = self.generation.load(Ordering::SeqCst);
+        match &self.parent {
+            Some(parent) => own.wrapping_add(parent.effective_generation()),
+            None => own,
+        }
     }
 }
 
@@ -137,6 +161,7 @@ impl DownloadControl {
         let (tx, _rx) = watch::channel(ControlState::Running);
         Self {
             inner: Arc::new(ControlInner {
+                parent: None,
                 generation: AtomicU64::new(0),
                 halt: Arc::new(AtomicBool::new(false)),
                 state: Mutex::new(ControlState::Running),
@@ -145,9 +170,23 @@ impl DownloadControl {
         }
     }
 
-    /// 当前状态。
+    /// 派生子控制句柄（单任务独立暂停/恢复/取消，同时响应父级全局控制）。
+    pub fn child(&self) -> Self {
+        let (tx, _rx) = watch::channel(ControlState::Running);
+        Self {
+            inner: Arc::new(ControlInner {
+                parent: Some(Arc::clone(&self.inner)),
+                generation: AtomicU64::new(0),
+                halt: Arc::new(AtomicBool::new(false)),
+                state: Mutex::new(ControlState::Running),
+                tx,
+            }),
+        }
+    }
+
+    /// 当前有效状态（含父级）。
     pub fn state(&self) -> ControlState {
-        *self.inner.state.lock().unwrap_or_else(|p| p.into_inner())
+        self.inner.effective_state()
     }
 
     /// 是否暂停中。
@@ -160,9 +199,9 @@ impl DownloadControl {
         self.state() == ControlState::Cancelled
     }
 
-    /// 当前代数。
+    /// 当前有效代数（含父级）。
     pub fn generation(&self) -> u64 {
-        self.inner.generation.load(Ordering::SeqCst)
+        self.inner.effective_generation()
     }
 
     /// 捕获当前轮次的凭证。
@@ -217,18 +256,29 @@ impl DownloadControl {
         }
     }
 
-    /// 等待进入 Running（暂停时挂起，取消时立刻返回错误）。
+    /// 等待进入 Running（暂停时挂起，取消时立刻返回错误；同时监听父级与本级）。
     pub async fn wait_until_running(&self) -> Result<()> {
-        let mut rx = self.inner.tx.subscribe();
+        let mut own_rx = self.inner.tx.subscribe();
+        let mut parent_rx = self.inner.parent.as_ref().map(|p| p.tx.subscribe());
         loop {
-            // 先取值再匹配：让 watch::Ref 的借用立即结束，才能继续 await changed。
-            let state = *rx.borrow_and_update();
-            match state {
+            let _ = own_rx.borrow_and_update();
+            if let Some(ref mut prx) = parent_rx {
+                let _ = prx.borrow_and_update();
+            }
+            match self.state() {
                 ControlState::Running => return Ok(()),
                 ControlState::Cancelled => return Err(cancelled_error()),
                 ControlState::Paused => {
-                    if rx.changed().await.is_err() {
-                        // 控制句柄被 drop：等同于取消（引擎不应继续跑）。
+                    let changed = match parent_rx.as_mut() {
+                        Some(prx) => {
+                            tokio::select! {
+                                res = own_rx.changed() => res.is_ok(),
+                                res = prx.changed() => res.is_ok(),
+                            }
+                        }
+                        None => own_rx.changed().await.is_ok(),
+                    };
+                    if !changed {
                         return Err(cancelled_error());
                     }
                 }
@@ -241,10 +291,21 @@ impl DownloadControl {
         if dur.is_zero() {
             return self.check();
         }
-        let mut rx = self.inner.tx.subscribe();
-        tokio::select! {
-            _ = tokio::time::sleep(dur) => self.check(),
-            _ = rx.changed() => self.check(),
+        let mut own_rx = self.inner.tx.subscribe();
+        match self.inner.parent.as_ref().map(|p| p.tx.subscribe()) {
+            Some(mut prx) => {
+                tokio::select! {
+                    _ = tokio::time::sleep(dur) => self.check(),
+                    _ = own_rx.changed() => self.check(),
+                    _ = prx.changed() => self.check(),
+                }
+            }
+            None => {
+                tokio::select! {
+                    _ = tokio::time::sleep(dur) => self.check(),
+                    _ = own_rx.changed() => self.check(),
+                }
+            }
         }
     }
 }
@@ -359,5 +420,33 @@ mod tests {
         c.pause();
         let err = sleeper.await.unwrap().unwrap_err();
         assert!(is_paused(&err));
+    }
+
+    #[test]
+    fn child_control_isolates_siblings_and_obeys_parent() {
+        let parent = DownloadControl::new();
+        let task_a = parent.child();
+        let task_b = parent.child();
+
+        assert!(task_a.pause());
+        assert!(task_a.is_paused());
+        assert_eq!(task_b.state(), ControlState::Running);
+        assert_eq!(parent.state(), ControlState::Running);
+
+        assert!(task_a.resume());
+        assert_eq!(task_a.state(), ControlState::Running);
+
+        // 父级全局暂停同时作用于所有子任务。
+        assert!(parent.pause());
+        assert!(task_a.is_paused());
+        assert!(task_b.is_paused());
+        assert!(parent.resume());
+        assert_eq!(task_a.state(), ControlState::Running);
+        assert_eq!(task_b.state(), ControlState::Running);
+
+        // 单任务取消不影响兄弟任务。
+        assert!(task_a.cancel());
+        assert!(task_a.is_cancelled());
+        assert_eq!(task_b.state(), ControlState::Running);
     }
 }

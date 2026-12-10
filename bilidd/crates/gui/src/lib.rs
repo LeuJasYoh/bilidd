@@ -71,9 +71,10 @@ pub fn run() {
         fixtures_dir_env.as_deref(),
     );
 
-    // G5a：正常启动拿单实例锁（第二实例静默退出）；--test 不拿，并行测试不互相转交。
+    // G5a：正常启动拿单实例锁（第二实例唤醒已有窗口后退出）；--test 不拿，并行测试不互相转交。
     if !launch.test && !isolation::acquire_single_instance() {
-        eprintln!("[gui] 已有 bilidd 实例在运行（单实例锁），本次退出");
+        eprintln!("[gui] 已有 bilidd 实例在运行（单实例锁），已尝试唤醒主窗口并退出");
+        isolation::focus_existing_instance();
         return;
     }
 

@@ -74,9 +74,11 @@ fn mirror_rewrite_preserves_path_and_query() {
 /// 候选工程：过滤 PCDN → 镜像层在前 → 原始链接兜底；镜像层默认启用。
 #[test]
 fn candidate_layer_filters_pcdn_and_enables_mirror_rewrites() {
-    let mut config = CdnConfig::default();
     // 生产 Driver 默认按国内直连启用镜像层（area=None 时补 Area::Cn）。
-    config.area = Some(Area::Cn);
+    let config = CdnConfig {
+        area: Some(Area::Cn),
+        ..CdnConfig::default()
+    };
     let candidates = config.candidate_urls(&urls(&[ORIGIN, PCDN_LOCATION]));
 
     assert!(!candidates.is_empty());

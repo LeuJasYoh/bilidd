@@ -116,6 +116,8 @@ async fn run(cli: Cli, json: bool) -> Result<(), CliError> {
             qn,
             codec,
             audio,
+            audio_only,
+            allow_preview,
             batch,
         } => {
             commands::get(
@@ -127,6 +129,8 @@ async fn run(cli: Cli, json: bool) -> Result<(), CliError> {
                     qn,
                     codec,
                     audio,
+                    audio_only,
+                    allow_preview,
                     batch,
                 },
             )

@@ -164,7 +164,7 @@ pub fn wbi_keys_from_nav(data: &Value) -> Option<(String, String)> {
 
 /// URL → 文件名去扩展名：先去掉 query/fragment，再取最后路径段、去最后一个点号后缀。
 fn url_stem(url: &str) -> Option<String> {
-    let path = url.split(|c| c == '?' || c == '#').next().unwrap_or(url);
+    let path = url.split(['?', '#']).next().unwrap_or(url);
     let last = path.rsplit('/').next().unwrap_or(path);
     let stem = last.rsplit_once('.').map(|(s, _)| s).unwrap_or(last);
     if stem.is_empty() {

@@ -64,6 +64,11 @@ enum WriteOp {
         record: TaskRecord,
         reply: mpsc::Sender<Result<()>>,
     },
+    /// 整行替换 download_task 中的任务（画质/编码变更重置进度或更新元数据）。
+    Replace {
+        record: TaskRecord,
+        reply: mpsc::Sender<Result<()>>,
+    },
     /// 删除任务行。
     Delete {
         task_id: String,
@@ -155,6 +160,13 @@ impl TaskStore {
         self.send_and_wait(|reply| WriteOp::Add { record, reply })
     }
 
+    /// 整行替换 download_task 中已有任务（先丢弃该任务的待定快照，避免旧进度覆写）。
+    pub fn replace_task(&self, task: &StoredTask) -> Result<()> {
+        let record = TaskRecord::from_task(task, false)?;
+        self.discard_pending(&[task.task_id().to_owned()]);
+        self.send_and_wait(|reply| WriteOp::Replace { record, reply })
+    }
+
     /// 上报进度快照：latest-wins 合并进 pending，异步 flush（不阻塞引擎）。
     pub fn update_snapshot(&self, snapshot: ProgressSnapshot) -> Result<()> {
         {
@@ -191,12 +203,25 @@ impl TaskStore {
     /// 记录在调用方线程装配（含 pending  overlay 的最新进度），写线程只做
     /// IO；装配后丢弃该任务待定快照，移表后不再接受进度。
     pub fn complete_task(&self, task_id: &str, completed_time: i64) -> Result<()> {
+        self.complete_task_with_path(task_id, completed_time, None)
+    }
+
+    /// 标记完成并持久化交付成品路径（重启后 GUI 仍可直接「打开文件」）。
+    pub fn complete_task_with_path(
+        &self,
+        task_id: &str,
+        completed_time: i64,
+        output_path: Option<PathBuf>,
+    ) -> Result<()> {
         let mut task = self
             .get_task(task_id)?
             .ok_or_else(|| Error::fatal(0, format!("任务不存在: {task_id}")))?;
         task.snapshot.status = TaskStatus::Completed;
         task.snapshot.speed_bps = None;
         task.completed_time = Some(completed_time);
+        if output_path.is_some() {
+            task.output_path = output_path;
+        }
         let record = TaskRecord::from_task(&task, true)?;
         self.discard_pending(&[task_id.to_owned()]);
         self.send_and_wait(|reply| WriteOp::Complete { record, reply })
@@ -219,9 +244,26 @@ impl TaskStore {
         task.snapshot.speed_bps = None;
         task.snapshot.chunk_offsets.clear();
         task.completed_time = None;
+        task.output_path = None;
         task.created_time = now_timestamp();
         let record = TaskRecord::from_task(&task, false)?;
         self.discard_pending(&[task_id.to_owned()]);
+        self.send_and_wait(|reply| WriteOp::Recreate { record, reply })
+    }
+
+    /// 以新的任务元数据重下已完成任务（换画质/新输出目录/新命名模板时用）。
+    pub fn recreate_task_with(&self, task: &StoredTask) -> Result<()> {
+        let mut fresh = task.clone();
+        fresh.snapshot.status = TaskStatus::Queued;
+        fresh.snapshot.seq = 0;
+        fresh.snapshot.downloaded_bytes = 0;
+        fresh.snapshot.total_bytes = None;
+        fresh.snapshot.speed_bps = None;
+        fresh.snapshot.chunk_offsets.clear();
+        fresh.completed_time = None;
+        fresh.output_path = None;
+        let record = TaskRecord::from_task(&fresh, false)?;
+        self.discard_pending(&[fresh.task_id().to_owned()]);
         self.send_and_wait(|reply| WriteOp::Recreate { record, reply })
     }
 
@@ -386,6 +428,11 @@ fn writer_loop(mut conn: Connection, rx: mpsc::Receiver<WriteOp>, state: Arc<Wri
                 // （UPDATE 不先于 INSERT 的不变量）。
                 let result = db::insert_task(&conn, Table::Download, &record).map_err(sql_err);
                 drain_and_write(&mut conn, &state);
+                let _ = reply.send(result);
+            }
+            WriteOp::Replace { record, reply } => {
+                drain_and_write(&mut conn, &state);
+                let result = db::replace_download_task(&conn, &record).map_err(sql_err);
                 let _ = reply.send(result);
             }
             WriteOp::Delete {

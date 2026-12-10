@@ -13,8 +13,8 @@ pub mod types;
 
 pub use error::{Error, ErrorKind, Result};
 pub use types::{
-    FileRole, FileSpec, MediaKind, ProgressSnapshot, ResolvedMedia, StreamPreference, TaskIdentity,
-    TaskStatus,
+    FileRole, FileSpec, MediaKind, MediaPage, ProgressSnapshot, ResolvedMedia, StreamPreference,
+    TaskIdentity, TaskStatus,
 };
 
 /// 进度回调_sink：内核通过它上报进度，界面层（CLI/GUI）实现渲染。

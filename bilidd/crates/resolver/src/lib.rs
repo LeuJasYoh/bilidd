@@ -51,8 +51,9 @@ pub use envelope::{peel, playinfo_body, Peeled};
 pub use errors::{map_api_code, voucher_error};
 pub use link::{classify, LinkTarget};
 pub use list::{
-    classify_list, ListApi, ListItem, ListItemKind, ListOptions, ListPage, ListResolver,
-    ListTarget, MediaList, NoopSleeper, Sleeper, ThreadSleeper,
+    classify_list, media_list_from_season, media_list_from_view, ListApi, ListItem, ListItemKind,
+    ListOptions, ListPage, ListResolver, ListTarget, MediaList, NoopSleeper, Sleeper,
+    ThreadSleeper,
 };
 pub use params::PgcRoute;
 pub use parse::{

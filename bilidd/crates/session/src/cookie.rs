@@ -6,6 +6,7 @@
 //!    - 浏览器 DevTools 复制的请求头：`Cookie: SESSDATA=…; bili_jct=…`；
 //!    - 裸键值串：`SESSDATA=…; bili_jct=…`（分号或换行分隔等价）；
 //!    - JSON 对象：`{"SESSDATA":"…","bili_jct":"…"}`（扩展导出常用形态）。
+//!
 //!    三种形态都必须含 SESSDATA（D12 凭证最小面：下载主链路只需它）。
 //! 2. **扫码成功 Set-Cookie 收割**（[`CookieHarvest`]）：M0 B1 实测登录成功下发
 //!    6 键，其中 `default_sites` 是公开文档未载的新键。收割只认“响应里真实出现
@@ -174,7 +175,7 @@ fn require_sessdata(set: &CookieSet) -> Result<()> {
 /// `k=v; …` / 换行分隔形态。值为空串是合法的（B站会下发空 cookie 清值）。
 fn parse_cookie_pairs(body: &str) -> Result<CookieSet> {
     let mut set = CookieSet::new();
-    for token in body.split(|c: char| c == ';' || c == '\n' || c == '\r') {
+    for token in body.split([';', '\n', '\r']) {
         let token = token.trim();
         if token.is_empty() {
             continue;
@@ -263,7 +264,7 @@ pub struct SetCookie {
 /// - 值里的 `=` 全保留（SESSDATA 是 URL 编码串，可能带 `%3D` 但不会裸 `=`；
 ///   仍用 split_once 保证不截断）。
 pub fn parse_set_cookie(header: &str, default_domain: &str) -> Result<SetCookie> {
-    let mut parts = header.split(|c: char| c == ';');
+    let mut parts = header.split(';');
     let first = parts.next().unwrap_or("").trim();
     let Some((name, value)) = first.split_once('=') else {
         return Err(Error::fatal(0, format!("Set-Cookie 缺少 '='：{header}")));

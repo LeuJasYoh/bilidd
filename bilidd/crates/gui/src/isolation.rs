@@ -38,6 +38,31 @@ pub fn acquire_single_instance() -> bool {
     true
 }
 
+/// 唤醒已运行的 bilidd 主窗口并前置（单实例检测到重复启动时调用）。
+#[cfg(windows)]
+pub fn focus_existing_instance() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    };
+
+    let title: Vec<u16> = "bilidd".encode_utf16().chain([0]).collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+/// 非 Windows：无 Win32 窗口唤醒。
+#[cfg(not(windows))]
+pub fn focus_existing_instance() {}
+
 /// 测试窗口：显示在最底层、不激活、不抢焦点、不进任务栏/Alt-Tab。
 ///
 /// 调用时机：窗口 build 完成后（此时 WebView2 已创建但还没显示）。

@@ -225,6 +225,8 @@ pub struct Runtime {
     qr_flows: Mutex<BTreeMap<String, Arc<QrLoginFlow>>>,
     batches: Mutex<HashMap<String, BatchSession>>,
     tasks: Mutex<HashMap<String, TaskMeta>>,
+    /// 最近一次单视频预览结果缓存（复用刚解析的流，免重复请求一次 API）。
+    last_preview: Mutex<Option<(String, contract::ResolvedMedia)>>,
     last_filter: Mutex<Filter>,
     last_sort: Mutex<SortSpec>,
     /// test bridge 的「当前页面」占位（前端页面状态不在后端；G5 桥只回显）。
@@ -246,6 +248,7 @@ impl Runtime {
             qr_flows: Mutex::new(BTreeMap::new()),
             batches: Mutex::new(HashMap::new()),
             tasks: Mutex::new(HashMap::new()),
+            last_preview: Mutex::new(None),
             last_filter: Mutex::new(Filter::default()),
             last_sort: Mutex::new(SortSpec::default()),
             page: Mutex::new("download".to_owned()),
@@ -376,6 +379,31 @@ impl Runtime {
             .expect("任务上下文锁")
             .get(task_id)
             .cloned()
+    }
+
+    /// 缓存最近一次单视频预览结果（短时复用，避免预览→点下载发两次相同请求）。
+    pub fn remember_preview(&self, input: &str, media: &contract::ResolvedMedia) {
+        *self.last_preview.lock().expect("预览缓存锁") = Some((input.to_owned(), media.clone()));
+    }
+
+    /// 取出并消耗匹配的未过期预览缓存（deadline 距今需大于 300 秒；无 deadline 也允许复用）。
+    pub fn take_fresh_preview(&self, input: &str) -> Option<contract::ResolvedMedia> {
+        let mut guard = self.last_preview.lock().expect("预览缓存锁");
+        let (cached_input, media) = guard.as_ref()?;
+        if cached_input != input {
+            return None;
+        }
+        let now = driver::now_unix();
+        let still_fresh = media
+            .files
+            .iter()
+            .filter_map(|f| f.deadline)
+            .all(|d| d == 0 || d > now.saturating_add(300));
+        if !still_fresh {
+            *guard = None;
+            return None;
+        }
+        guard.take().map(|(_, media)| media)
     }
 
     /// 记录最近一次筛选/排序（tasks_list 每次调用更新）。

@@ -251,9 +251,10 @@ mod tests {
     const COOLDOWN_MS: u64 = 60_000;
 
     fn risk(status: u16) -> RiskSignals {
-        let mut signals = RiskSignals::default();
-        signals.http_status = status;
-        signals
+        RiskSignals {
+            http_status: status,
+            ..RiskSignals::default()
+        }
     }
 
     fn breaker() -> (Arc<RiskBreaker>, Arc<ManualClock>) {
@@ -347,8 +348,10 @@ mod tests {
         // 404 / 普通业务码不是风控。
         core.record_risk_at(0, &RiskSignals::default());
         assert_eq!(core.state_at(0), BreakerState::Closed);
-        let mut signals = RiskSignals::default();
-        signals.bili_code = Some(-404);
+        let signals = RiskSignals {
+            bili_code: Some(-404),
+            ..RiskSignals::default()
+        };
         core.record_risk_at(0, &signals);
         assert_eq!(core.state_at(0), BreakerState::Closed);
     }

@@ -3,8 +3,9 @@
 // NConfigProvider 消费 naive-theme.ts（令牌注入，浅深两套）；主题/动画三态见 stores/theme.ts。
 // 匿名可用：未登录也能看下载/任务页；登录走模态（账号胶囊触发）。
 // G4：isTauri → 真 IPC（stores 统一走 invoke/listen）；浏览器预览 → 动态加载 demo mock 后端（夹具降级）。
-import { onMounted } from "vue";
+import { onMounted, ref } from "vue";
 import { darkTheme, dateZhCN, NConfigProvider, NInput, zhCN } from "naive-ui";
+import ConfirmModal from "./components/ConfirmModal.vue";
 import Icon from "./components/Icon.vue";
 import LoginModal from "./components/LoginModal.vue";
 import NavRail from "./components/NavRail.vue";
@@ -15,14 +16,33 @@ import { darkOverrides, lightOverrides } from "./naive-theme";
 import { initAccount } from "./stores/account";
 import { initSettings } from "./stores/settings";
 import { effectiveDark } from "./stores/theme";
-import { initTasksStore, searchInput } from "./stores/tasks";
+import { activeCount, controlAll, initTasksStore, searchInput } from "./stores/tasks";
 import { currentView, navigate } from "./stores/ui";
 import DownloadView from "./views/DownloadView.vue";
 import SettingsView from "./views/SettingsView.vue";
 import TasksView from "./views/TasksView.vue";
 
+const closeConfirmShow = ref(false);
+
+async function forceCloseWindow(): Promise<void> {
+  if (!isTauri) return;
+  try {
+    if (activeCount.value > 0) {
+      await controlAll("pause", { scope: "all" });
+    }
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().close();
+  } catch (error) {
+    console.warn("关闭窗口失败", error);
+  }
+}
+
 async function windowAction(action: "minimize" | "toggleMaximize" | "close"): Promise<void> {
   if (!isTauri) return;
+  if (action === "close" && activeCount.value > 0) {
+    closeConfirmShow.value = true;
+    return;
+  }
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const appWindow = getCurrentWindow();
@@ -117,6 +137,15 @@ onMounted(async () => {
       <StatusBar />
     </div>
 
+    <ConfirmModal
+      v-model:show="closeConfirmShow"
+      title="确认退出 bilidd"
+      :body="`当前有 ${activeCount} 个任务正在下载或合并`"
+      hint="退出前会先暂停任务并保存断点进度，下次启动可继续下载。"
+      confirm-label="暂停并退出"
+      danger
+      @confirm="forceCloseWindow"
+    />
     <LoginModal />
     <Toaster />
   </NConfigProvider>

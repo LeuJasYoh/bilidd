@@ -49,8 +49,8 @@ pub fn murmur3_x64_128(data: &[u8], seed: u64) -> (u64, u64) {
     let mut h1 = seed;
     let mut h2 = seed;
 
-    let mut chunks = data.chunks_exact(16);
-    for block in &mut chunks {
+    let (chunks, tail) = data.as_chunks::<16>();
+    for block in chunks {
         let k1 = u64::from_le_bytes(block[0..8].try_into().unwrap());
         let k2 = u64::from_le_bytes(block[8..16].try_into().unwrap());
 
@@ -64,7 +64,6 @@ pub fn murmur3_x64_128(data: &[u8], seed: u64) -> (u64, u64) {
     }
 
     // 尾部（0..15 字节）：前 8 字节小端填入 k1，其余填入 k2。
-    let tail = chunks.remainder();
     let mut k1: u64 = 0;
     let mut k2: u64 = 0;
     for (i, &b) in tail.iter().enumerate().take(8) {

@@ -112,22 +112,21 @@ pub async fn tasks_retry(state: &AppState, request: RetryRequest) -> CmdResult<R
                 .and_then(|tasks| tasks.into_iter().find(|task| task.task_id() == task_id))
         })
         .ok_or_else(|| CommandError::fatal(format!("任务不存在：{task_id}")))?;
-    let input = mapping::identity_input(&stored.identity)
-        .ok_or_else(|| CommandError::fatal("任务身份缺少 BV/av/ep/ss 号，需重新粘贴链接下载"))?;
-    let media = core.resolve(&input).await?;
+    let media = core.resolve_for_identity(&stored.identity).await?;
     let new_id = core.task_id_for(&media.identity);
     let mut meta = state.runtime.task_meta(&new_id).unwrap_or_default();
     if meta.cover_url.is_none() {
-        meta.cover_url = media.cover_url.clone();
+        meta.cover_url = media.cover_url.clone().or_else(|| stored.cover.clone());
     }
     let out_dir = stored.delivery_dir.clone();
+    let final_stem = stored.final_stem.clone();
     spawn_single_download(
         core,
         state.runtime.clone(),
         state.bridge(),
         media,
         out_dir,
-        None,
+        final_stem,
         new_id.clone(),
         meta,
     );
@@ -281,7 +280,7 @@ mod tests {
         assert_eq!(started.task_id, expected_id);
         harness.wait_for("finished", Duration::from_secs(5)).await;
         // 重试使用原交付目录（断点续传目录一致）。
-        assert_eq!(
+        assert!(
             backend
                 .calls
                 .lock()
@@ -289,8 +288,7 @@ mod tests {
                 .iter()
                 .filter(|call| call.contains("download"))
                 .count()
-                > 0,
-            true
+                > 0
         );
     }
 

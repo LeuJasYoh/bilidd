@@ -262,6 +262,7 @@ export interface ResolvePreview {
   cover_url: string | null;
   duration: number | null;
   duration_text: string;
+  pubdate?: number | null;
   qn: number;
   quality: string;
   codecid: number;
@@ -269,8 +270,12 @@ export interface ResolvePreview {
   audio_id: number;
   audio_name: string;
   is_drm: boolean;
+  is_preview?: boolean;
   quality_hint: string | null;
   files: FileOption[];
+  available_qns?: number[];
+  available_codecs?: number[];
+  available_audios?: number[];
   estimated_bytes: number | null;
   estimated_text: string;
   pages: PageOption[];
@@ -283,6 +288,7 @@ export interface ListItemView {
   aid: number | null;
   ep_id: number | null;
   season_id: number | null;
+  page?: number | null;
   title: string;
   owner: string;
   duration: number | null;
@@ -317,6 +323,8 @@ export interface DownloadOptions {
   skip_completed?: boolean | null;
   list_subdir?: boolean | null;
   owner_subdir?: boolean | null;
+  audio_only?: boolean | null;
+  allow_preview?: boolean | null;
 }
 
 export interface DownloadStarted {

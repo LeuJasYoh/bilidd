@@ -150,7 +150,7 @@ mod tests {
     fn table() -> OffsetTable {
         let mut t = OffsetTable::default();
         t.commit(&chunk_key("video", 0), CHUNK_SIZE);
-        t.commit(&chunk_key("video", 1), 1 * MIB);
+        t.commit(&chunk_key("video", 1), MIB);
         t.commit(&chunk_key("audio", 0), 1234);
         t
     }

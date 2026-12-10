@@ -404,6 +404,7 @@ fn sample_view(title: &str, cid: u64) -> ViewInfo {
         title: Some(title.to_owned()),
         pic: None,
         duration: Some(60),
+        pubdate: None,
         owner: Some(Owner {
             mid: Some(1),
             name: Some("UP主".to_owned()),
@@ -451,6 +452,7 @@ fn sample_playurl(video_url: &str, audio_url: &str) -> PlayurlInfo {
         durl: vec![],
         is_drm: false,
         drm_tech_type: None,
+        is_preview: false,
     }
 }
 

@@ -241,9 +241,10 @@ export async function controlAll(
 ): Promise<void> {
   try {
     const result = await invoke<ControlResult>(action, { request: { scope } });
+    const suffix = result.applied === "task" ? "任务" : "全部";
     const label =
-      action === "pause" ? "已暂停全部" :
-      action === "resume" ? "已恢复全部" : "已取消全部";
+      action === "pause" ? `已暂停${suffix}` :
+      action === "resume" ? `已恢复${suffix}` : `已取消${suffix}`;
     pushToast("info", label, result.note ?? undefined);
     scheduleRefresh();
     scheduleIdentityRefresh();

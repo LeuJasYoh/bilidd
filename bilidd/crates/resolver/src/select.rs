@@ -34,13 +34,13 @@ pub const AUDIO_DOLBY: u32 = 30250;
 /// HEVC 编码 codecid。
 pub const CODECID_HEVC: u32 = 12;
 
-/// 音频选择结果 + 视频选择结果。
+/// 音频选择结果 + 视频选择结果（仅音频模式 video 为 None；无音轨投稿 audio 为 None）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectedStreams {
-    /// 选中视频流。
-    pub video: DashStream,
-    /// 选中音频流。
-    pub audio: DashStream,
+    /// 选中视频流（audio_only 时为 None）。
+    pub video: Option<DashStream>,
+    /// 选中音频流（无音轨投稿且未显式指定音质时为 None）。
+    pub audio: Option<DashStream>,
 }
 
 /// 流的有效 codecid：优先服务端字段；缺失/0 时从 codecs 串前缀推导
@@ -176,11 +176,51 @@ pub fn available_audio_ids(dash: &Dash) -> Vec<u32> {
     ids
 }
 
-/// 一次选出视频 + 音频。
+/// 实际可用视频画质 qn 列表（降序去重，过滤不符合 HDR 约束的流）。
+pub fn available_video_qns(dash: &Dash) -> Vec<u32> {
+    let mut qns: Vec<u32> = dash
+        .video
+        .iter()
+        .filter(|s| codec_allowed(s))
+        .map(|s| s.id)
+        .collect();
+    qns.sort_unstable_by(|a, b| b.cmp(a));
+    qns.dedup();
+    qns
+}
+
+/// 实际可用视频编码 codecid 列表（去重，过滤未知 0）。
+pub fn available_video_codecs(dash: &Dash) -> Vec<u32> {
+    let mut codecs: Vec<u32> = dash
+        .video
+        .iter()
+        .filter(|s| codec_allowed(s))
+        .map(effective_codecid)
+        .filter(|c| *c != 0)
+        .collect();
+    codecs.sort_unstable_by(|a, b| b.cmp(a));
+    codecs.dedup();
+    codecs
+}
+
+/// 一次选出视频 + 音频（支持仅音频模式与无音轨视频兜底）。
 pub fn select_streams(dash: &Dash, pref: &StreamPreference) -> Result<SelectedStreams> {
+    if pref.audio_only {
+        return Ok(SelectedStreams {
+            video: None,
+            audio: Some(select_audio(dash, pref)?),
+        });
+    }
+    let video = select_video(dash, pref)?;
+    let audio = match select_audio(dash, pref) {
+        Ok(stream) => Some(stream),
+        // 无音轨视频投稿（dash.audio/flac/dolby 均空）且用户未显式指定音质：允许单视频直出。
+        Err(_) if pref.audio_id.is_none() && available_audio_ids(dash).is_empty() => None,
+        Err(error) => return Err(error),
+    };
     Ok(SelectedStreams {
-        video: select_video(dash, pref)?,
-        audio: select_audio(dash, pref)?,
+        video: Some(video),
+        audio,
     })
 }
 
@@ -541,8 +581,29 @@ mod tests {
     fn select_streams_combines() {
         let d = dash("video");
         let s = select_streams(&d, &pref()).unwrap();
-        assert_eq!(s.video.id, 116);
-        assert_eq!(s.audio.id, 30280);
+        assert_eq!(s.video.as_ref().unwrap().id, 116);
+        assert_eq!(s.audio.as_ref().unwrap().id, 30280);
+    }
+
+    #[test]
+    fn audio_only_and_silent_video_supported() {
+        let d = dash("video");
+        let audio_pref = StreamPreference {
+            audio_only: true,
+            ..pref()
+        };
+        let only_audio = select_streams(&d, &audio_pref).unwrap();
+        assert!(only_audio.video.is_none());
+        assert_eq!(only_audio.audio.as_ref().unwrap().id, 30280);
+
+        // 无音轨视频：自动模式允许单视频流。
+        let silent = Dash {
+            video: d.video.clone(),
+            ..Default::default()
+        };
+        let only_video = select_streams(&silent, &pref()).unwrap();
+        assert_eq!(only_video.video.as_ref().unwrap().id, 116);
+        assert!(only_video.audio.is_none());
     }
 
     // ---------- URL / deadline ----------

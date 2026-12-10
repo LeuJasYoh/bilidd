@@ -63,6 +63,12 @@ pub struct StreamPreference {
     pub prefer_hires: bool,
     /// 优先杜比全景声。
     pub prefer_dolby: bool,
+    /// 仅下载音频轨（跳过视频流，remux 交付纯音频文件）。
+    #[serde(default)]
+    pub audio_only: bool,
+    /// 允许下载试看片段（默认 false：检测到试看时拦截，避免误当完整版）。
+    #[serde(default)]
+    pub allow_preview: bool,
 }
 
 impl Default for StreamPreference {
@@ -73,6 +79,8 @@ impl Default for StreamPreference {
             audio_id: None,
             prefer_hires: true,
             prefer_dolby: true,
+            audio_only: false,
+            allow_preview: false,
         }
     }
 }
@@ -100,6 +108,20 @@ pub struct FileSpec {
     pub bandwidth: Option<u64>,
 }
 
+/// 多P 投稿的单页摘要（供预览展示分P 列表与展开批量下载）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaPage {
+    /// 分P 序号（1 起）。
+    pub page: u32,
+    /// 分P cid。
+    pub cid: u64,
+    /// 分P 标题。
+    pub part: String,
+    /// 分P 时长（秒）。
+    #[serde(default)]
+    pub duration: Option<u64>,
+}
+
 /// 解析结果：稳定身份 + 元数据 + 易变文件规格。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResolvedMedia {
@@ -113,10 +135,31 @@ pub struct ResolvedMedia {
     pub cover_url: Option<String>,
     /// 时长（秒）。
     pub duration: Option<u64>,
-    /// 待下载文件规格（视频+音频）。
+    /// 发布时间（unix 秒；投稿取 view.pubdate，番剧取 episode.pub_time）。
+    #[serde(default)]
+    pub pubdate: Option<u64>,
+    /// 待下载文件规格（视频+音频，或仅音频/仅视频）。
     pub files: Vec<FileSpec>,
     /// 是否 DRM 保护（true 则拒绝下载）。
     pub is_drm: bool,
+    /// 是否仅获取到试看片段（非会员番剧/充电专属试看）。
+    #[serde(default)]
+    pub is_preview: bool,
+    /// 本次解析是否显式放行试看下载。
+    #[serde(default)]
+    pub preview_allowed: bool,
+    /// 本次 DASH 实际可用的视频画质 qn 列表（降序去重）。
+    #[serde(default)]
+    pub available_qns: Vec<u32>,
+    /// 本次 DASH 实际可用的视频编码 codecid 列表（去重）。
+    #[serde(default)]
+    pub available_codecs: Vec<u32>,
+    /// 本次 DASH 实际可用的音质 id 列表（降序去重）。
+    #[serde(default)]
+    pub available_audios: Vec<u32>,
+    /// 多P 投稿的分P 列表（单P 或番剧为空）。
+    #[serde(default)]
+    pub pages: Vec<MediaPage>,
 }
 
 /// 任务状态。

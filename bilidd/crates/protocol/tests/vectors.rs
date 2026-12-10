@@ -4,6 +4,7 @@
 //! 2. stanzhai-bilidown 的测试向量（仅提取数据，不复制其源码实现；其参数无空格，
 //!    不受 '+'/%20 编码语义差异影响）；
 //! 3. 自造边界向量（用独立实现预计算，不用本 crate 输出当期望）。
+//!
 //! 全部测试为本地纯计算，不访问任何B站域名。
 
 use protocol::envelope::{voucher_from_data, PgcResponse, Response};

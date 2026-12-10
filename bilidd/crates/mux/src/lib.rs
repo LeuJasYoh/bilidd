@@ -43,8 +43,8 @@ pub use container::{get_compatible_ext, merge_ext};
 pub use errors::{exit_error, map_stderr, spawn_error, watchdog_error};
 pub use locate::{locate, FFmpegSelection};
 pub use merge::{
-    deliver_rename, merge_video_audio, plan_merge, plan_remux, remux_audio, ConflictResolution,
-    MergeJob, MergeOptions, MergePlan, RemuxJob,
+    deliver_rename, merge_video_audio, plan_merge, plan_remux, remux_audio, remux_audio_to,
+    remux_video, ConflictResolution, MergeJob, MergeOptions, MergePlan, RemuxJob,
 };
 pub use progress::{out_time_micros, ProgressParser};
 pub use runner::{run_ffmpeg, RunOutcome, WatchdogConfig};

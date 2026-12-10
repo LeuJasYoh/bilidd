@@ -34,6 +34,10 @@ export const dl = reactive({
   prefQn: null as number | null,
   prefCodec: "auto",
   prefAudio: "auto",
+  /** 仅下载音频轨。 */
+  audioOnly: false,
+  /** 显式放行试看片段下载（默认 false 拦截试看）。 */
+  allowPreview: false,
   /** 勾选的条目 index 集合（交互态）。 */
   checked: [] as number[],
   enqueueing: false,
@@ -47,7 +51,9 @@ export const samples = [
   { label: "多行批量", text: "https://www.bilibili.com/video/BV1week01\nhttps://www.bilibili.com/video/BV1week02\nhttps://www.bilibili.com/video/BV1week03" },
 ];
 
-const LIST_RE = /favlist|medialist|\/lists\/|series/i;
+/** 列表与整季链接识别：覆盖六类列表（收藏夹/合集/系列/UP空间/稍后再看/播放列表）+ 整季番剧 ss/md。 */
+const LIST_RE =
+  /favlist|medialist|\/lists\/|series|collectiondetail|watchlater|space\.bilibili\.com\/\d+|\/bangumi\/(?:play\/ss|media\/md)\d+|^(?:fav|ml|ss|md)\d+$/i;
 
 function bvOf(text: string): string | null {
   return /BV[0-9A-Za-z]+/.exec(text)?.[0] ?? null;
@@ -96,7 +102,28 @@ export async function resolve(): Promise<void> {
     dl.prefQn = null;
     dl.prefCodec = "auto";
     dl.prefAudio = "auto";
+    dl.audioOnly = false;
+    dl.allowPreview = false;
     dl.mode = "single";
+  } catch (error) {
+    dl.error = asCommandError(error).message;
+  } finally {
+    dl.parsing = false;
+  }
+}
+
+/** 将当前多P 预览展开为批量清单（供逐P 勾选批量下载）。 */
+export async function expandMultiPage(): Promise<void> {
+  const input = dl.preview?.input;
+  if (!input || dl.parsing) return;
+  dl.parsing = true;
+  dl.error = "";
+  try {
+    dl.list = await invoke<ResolveListView>("resolve_list", { input });
+    dl.preview = null;
+    dl.localList = false;
+    initBatchSelection();
+    dl.mode = "batch";
   } catch (error) {
     dl.error = asCommandError(error).message;
   } finally {
@@ -123,9 +150,9 @@ export const previewDownloaded = computed(() => {
   return identityRows.value.some((r) => r.bvid === bv && r.qn === qn && r.status === "Completed");
 });
 
-/** 批量条目是否已下载（同 BV 已完成；跳过已完成开关据此置灰/不勾选）。 */
+/** 批量条目是否已下载（单P 列表按同 BV 已完成判断；多P 条目不按同 BV 误判其它分P）。 */
 export function itemDownloaded(it: ListItemView): boolean {
-  if (!it.bvid) return false;
+  if (!it.bvid || it.page != null) return false;
   return identityRows.value.some((r) => r.bvid === it.bvid && r.status === "Completed");
 }
 
@@ -181,6 +208,8 @@ function buildOpts(batch: boolean): DownloadOptions {
   if (dl.prefQn != null) opts.qn = dl.prefQn;
   if (dl.prefCodec !== "auto") opts.codec = dl.prefCodec;
   if (dl.prefAudio !== "auto") opts.audio = dl.prefAudio;
+  if (dl.audioOnly) opts.audio_only = true;
+  if (dl.allowPreview) opts.allow_preview = true;
   if (batch) {
     opts.concurrency = session.concurrency;
     opts.skip_completed = session.skipCompleted;

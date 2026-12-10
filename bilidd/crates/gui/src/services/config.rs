@@ -9,9 +9,17 @@ pub fn config_show(state: &AppState) -> CmdResult<Vec<ConfigRow>> {
     Ok(state.config.rows())
 }
 
-/// 写入一个配置键；value 为 null 表示删键回默认（下次启动生效）。
+/// 写入一个配置键；value 为 null 表示删键回默认。
+///
+/// `limit_rate` 会立即热更新运行中内核的令牌桶速率（免重启生效）。
 pub fn config_set(state: &AppState, request: ConfigSetRequest) -> CmdResult<ConfigRow> {
-    state.config.set(&request.key, &request.value)
+    let row = state.config.set(&request.key, &request.value)?;
+    if row.key == "limit_rate" {
+        if let Ok(core) = state.core() {
+            core.set_rate_limit(row.value.as_f64().unwrap_or(0.0));
+        }
+    }
+    Ok(row)
 }
 
 /// 数据根与配置文件路径。

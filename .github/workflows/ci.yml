@@ -51,9 +51,8 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all --check
 
-      - name: cargo clippy（信息性，历史告警未清）
-        continue-on-error: true
-        run: cargo clippy --workspace --all-targets
+      - name: cargo clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: cargo test --workspace
         run: cargo test --workspace

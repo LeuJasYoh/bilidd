@@ -15,7 +15,7 @@ import Icon from "../components/Icon.vue";
 import { isTauri, whenBackendReady } from "../ipc/client";
 import type { ListItemView, TaskRow } from "../ipc/types";
 import {
-  batchCounts, dl, enqueueBatch, enqueueSingle, findDuplicate,
+  batchCounts, dl, enqueueBatch, enqueueSingle, expandMultiPage, findDuplicate,
   itemDownloaded, previewDownloaded, recheckDownloaded, resolve, samples,
 } from "../stores/download";
 import { openPath } from "../stores/tasks";
@@ -56,6 +56,48 @@ async function tryEnqueue(): Promise<void> {
 
 const qnOptions = [{ value: "auto", label: "自动" }, ...QN_OPTIONS.map((q) => ({ value: String(q.value), label: q.label }))];
 
+/** 单视频预览时按该视频真实可用画质/编码动态禁用不存在的档位。 */
+const singleQnOptions = computed(() => {
+  const avail = dl.preview?.available_qns;
+  if (!avail || avail.length === 0) return qnOptions;
+  return [
+    { value: "auto", label: "自动" },
+    ...QN_OPTIONS.map((q) => ({
+      value: String(q.value),
+      label: avail.includes(q.value) ? q.label : `${q.label}（不可用）`,
+      disabled: !avail.includes(q.value),
+    })),
+  ];
+});
+
+const singleCodecOptions = computed(() => {
+  const avail = dl.preview?.available_codecs;
+  if (!avail || avail.length === 0) return CODEC_OPTIONS;
+  const codecidMap: Record<string, number> = { avc: 7, hevc: 12, av1: 13 };
+  return CODEC_OPTIONS.map((opt) => {
+    const cid = codecidMap[opt.value];
+    if (cid == null) return opt;
+    const ok = avail.includes(cid);
+    return { ...opt, label: ok ? opt.label : `${opt.label}（不可用）`, disabled: !ok };
+  });
+});
+
+const singleAudioOptions = computed(() => {
+  const avail = dl.preview?.available_audios;
+  if (!avail || avail.length === 0) return AUDIO_OPTIONS;
+  return AUDIO_OPTIONS.map((opt) => {
+    if (opt.value === "hires" && !avail.includes(30251)) {
+      return { ...opt, label: `${opt.label}（不可用）`, disabled: true };
+    }
+    if (opt.value === "dolby" && !avail.includes(30250)) {
+      return { ...opt, label: `${opt.label}（不可用）`, disabled: true };
+    }
+    return opt;
+  });
+});
+
+const previewBlocked = computed(() => Boolean(dl.preview?.is_preview && !dl.allowPreview));
+
 const prefQnModel = computed<string>({
   get: () => (dl.prefQn == null ? "auto" : String(dl.prefQn)),
   set: (v) => { dl.prefQn = v === "auto" ? null : Number(v); },
@@ -80,7 +122,7 @@ const namingContext = computed<NamingPreviewContext | null>(() => {
       title: p.title,
       owner: p.owner,
       qn: dl.prefQn ?? p.qn,
-      pubdate: null,
+      pubdate: p.pubdate ?? null,
       bvid: bvOf(p.input),
       task_id: "",
     };
@@ -269,13 +311,28 @@ onMounted(async () => {
           <div class="preview-tags">
             <NTag size="small" type="info" :bordered="false">{{ kindLabel }}</NTag>
             <NTag size="small" :bordered="false">音轨：{{ dl.preview.audio_name }}</NTag>
+            <NTag v-if="dl.preview.pages && dl.preview.pages.length > 1" size="small" type="info" :bordered="false">共 {{ dl.preview.pages.length }} P</NTag>
+            <NTag v-if="dl.preview.is_preview" size="small" type="warning" :bordered="false">试看片段</NTag>
             <NTag v-if="previewDownloaded" size="small" type="success" :bordered="false">已下载</NTag>
+            <NButton
+              v-if="dl.preview.pages && dl.preview.pages.length > 1"
+              size="tiny"
+              secondary
+              type="primary"
+              :loading="dl.parsing"
+              @click="expandMultiPage"
+            >
+              展开全部分 P 批量下载
+            </NButton>
           </div>
         </div>
       </div>
 
       <NAlert v-if="dl.preview.is_drm" type="error" :bordered="false" class="drm-alert">
         DRM 内容，不支持下载
+      </NAlert>
+      <NAlert v-else-if="dl.preview.is_preview" type="warning" :bordered="false" class="drm-alert">
+        {{ dl.preview.quality_hint || "当前登录态仅可获取试看片段（需大会员或充电权限）" }}
       </NAlert>
       <NAlert v-else-if="dl.preview.quality_hint" type="warning" :bordered="false" class="drm-alert">
         {{ dl.preview.quality_hint }}
@@ -297,15 +354,23 @@ onMounted(async () => {
       <div class="pref-row">
         <div class="opt">
           <span class="field-label">画质</span>
-          <NSelect v-model:value="prefQnModel" size="small" :options="qnOptions" aria-label="画质偏好" @update:show="(v: boolean) => setOverlay('pref-qn', v)" />
+          <NSelect v-model:value="prefQnModel" size="small" :options="singleQnOptions" :disabled="dl.audioOnly" aria-label="画质偏好" @update:show="(v: boolean) => setOverlay('pref-qn', v)" />
         </div>
         <div class="opt">
           <span class="field-label">编码</span>
-          <NSelect v-model:value="dl.prefCodec" size="small" :options="CODEC_OPTIONS" aria-label="编码偏好" @update:show="(v: boolean) => setOverlay('pref-codec', v)" />
+          <NSelect v-model:value="dl.prefCodec" size="small" :options="singleCodecOptions" :disabled="dl.audioOnly" aria-label="编码偏好" @update:show="(v: boolean) => setOverlay('pref-codec', v)" />
         </div>
         <div class="opt">
           <span class="field-label">音质</span>
-          <NSelect v-model:value="dl.prefAudio" size="small" :options="AUDIO_OPTIONS" aria-label="音质偏好" @update:show="(v: boolean) => setOverlay('pref-audio', v)" />
+          <NSelect v-model:value="dl.prefAudio" size="small" :options="singleAudioOptions" aria-label="音质偏好" @update:show="(v: boolean) => setOverlay('pref-audio', v)" />
+        </div>
+        <div class="opt opt-switch">
+          <span class="field-label">仅音频</span>
+          <NSwitch v-model:value="dl.audioOnly" size="small" aria-label="仅下载音频" />
+        </div>
+        <div v-if="dl.preview.is_preview" class="opt opt-switch">
+          <span class="field-label">仍下试看</span>
+          <NSwitch v-model:value="dl.allowPreview" size="small" aria-label="仍下载试看片段" />
         </div>
       </div>
 
@@ -354,10 +419,10 @@ onMounted(async () => {
       </div>
 
       <div class="preview-footer">
-        <span class="estimate tabular">预计 {{ dl.preview.estimated_text }} · {{ dl.preview.codec }} · 音轨 {{ dl.preview.audio_name }}</span>
-        <NButton type="primary" :disabled="dl.preview.is_drm" :loading="dl.enqueueing" @click="tryEnqueue">
+        <span class="estimate tabular">预计 {{ dl.preview.estimated_text }} · {{ dl.audioOnly ? "仅音频" : dl.preview.codec }} · 音轨 {{ dl.preview.audio_name }}</span>
+        <NButton type="primary" :disabled="dl.preview.is_drm || previewBlocked" :loading="dl.enqueueing" @click="tryEnqueue">
           <template #icon><Icon name="download" :size="15" /></template>
-          开始下载
+          {{ dl.audioOnly ? "下载音频" : "开始下载" }}
         </NButton>
       </div>
     </div>
@@ -408,6 +473,10 @@ onMounted(async () => {
         <div class="opt">
           <span class="field-label">音质</span>
           <NSelect v-model:value="dl.prefAudio" size="small" :options="AUDIO_OPTIONS" aria-label="音质偏好（全局）" @update:show="(v: boolean) => setOverlay('g-audio', v)" />
+        </div>
+        <div class="opt opt-switch">
+          <span class="field-label">仅音频</span>
+          <NSwitch v-model:value="dl.audioOnly" size="small" aria-label="仅下载音频（全局）" />
         </div>
       </div>
 

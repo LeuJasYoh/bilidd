@@ -41,8 +41,9 @@ mod naming;
 mod probe;
 mod progress;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use contract::{Error, MediaKind, ResolvedMedia, Result, StreamPreference, TaskIdentity};
 use engine::{DownloadControl, Engine, RangeTransport};
@@ -103,6 +104,8 @@ pub struct Driver<A: BiliApi = HttpApi> {
     resolver: Resolver<A>,
     engine: Engine,
     control: DownloadControl,
+    /// 运行中的单任务子控制句柄（task_id → child DownloadControl，支持逐任务暂停/恢复/取消）。
+    task_controls: Arc<Mutex<HashMap<String, DownloadControl>>>,
     probe: Arc<dyn ProbeStrategy>,
     muxer: Arc<dyn MuxStrategy>,
     /// 列表解析接缝（生产 = HttpApi 包共享 HttpClient；测试可注入脚本化桩）。
@@ -202,6 +205,7 @@ impl<A: BiliApi> Driver<A> {
             resolver,
             engine,
             control,
+            task_controls: Arc::new(Mutex::new(HashMap::new())),
             probe,
             muxer,
             list_api,
@@ -227,6 +231,51 @@ impl<A: BiliApi> Driver<A> {
     /// 下载控制句柄（跨 download 调用持有 pause/resume/cancel）。
     pub fn control(&self) -> &DownloadControl {
         &self.control
+    }
+
+    /// 运行中热调全局下载限速（字节/秒；0 = 不限，立即作用到令牌桶）。
+    pub fn set_rate_limit(&self, rate_bps: f64) {
+        self.engine.set_rate(rate_bps);
+    }
+
+    /// 暂停指定任务（仅影响该任务，不波及同进程其它正在跑的任务）。
+    pub fn pause_task(&self, task_id: &str) -> bool {
+        self.task_controls
+            .lock()
+            .ok()
+            .and_then(|map| map.get(task_id).cloned())
+            .is_some_and(|ctrl| ctrl.pause())
+    }
+
+    /// 恢复指定任务（仅对该任务的运行态子句柄有效；若已落盘退出，应走重试续传）。
+    pub fn resume_task(&self, task_id: &str) -> bool {
+        self.task_controls
+            .lock()
+            .ok()
+            .and_then(|map| map.get(task_id).cloned())
+            .is_some_and(|ctrl| ctrl.resume())
+    }
+
+    /// 取消指定任务（仅终止该任务，不波及同进程其它正在跑的任务）。
+    pub fn cancel_task(&self, task_id: &str) -> bool {
+        self.task_controls
+            .lock()
+            .ok()
+            .and_then(|map| map.get(task_id).cloned())
+            .is_some_and(|ctrl| ctrl.cancel())
+    }
+
+    /// 为本次下载注册一个从全局控制派生的子控制句柄（RAII 离开作用域自动摘除）。
+    pub(crate) fn register_task_control(&self, task_id: &str) -> TaskControlGuard {
+        let child = self.control.child();
+        if let Ok(mut map) = self.task_controls.lock() {
+            map.insert(task_id.to_owned(), child.clone());
+        }
+        TaskControlGuard {
+            task_id: task_id.to_owned(),
+            control: child,
+            registry: Arc::clone(&self.task_controls),
+        }
     }
 
     /// 注入列表 API 接缝（测试离线桩；生产 Driver::new 已注入共享 HttpClient 实现）。
@@ -374,10 +423,54 @@ impl<A: BiliApi> Driver<A> {
     }
 
     /// 指定列表选项的版本（测试 `ListOptions::no_throttle` / CLI 自定义页间隔）。
+    ///
+    /// 除六类标准列表外，亦支持将**整季番剧**（`ss`/`md`）与**多P 投稿**
+    /// （`pages.len() > 1`）展开为 `MediaList`，统一供批量预览勾选。
     pub async fn resolve_list_with(&self, input: &str, options: ListOptions) -> Result<MediaList> {
+        if resolver::classify_list(input).is_ok() {
+            let api = SharedListApi(Arc::clone(&self.list_api));
+            return ListResolver::with_options(api, options)
+                .collect(input)
+                .await;
+        }
+        // 尝试按整季番剧 / 多P 投稿展开（若为短链先展开至多两跳）。
+        let mut current = input.trim().to_owned();
+        for _ in 0..2 {
+            if resolver::classify_list(&current).is_ok() {
+                let api = SharedListApi(Arc::clone(&self.list_api));
+                return ListResolver::with_options(api, options)
+                    .collect(&current)
+                    .await;
+            }
+            match resolver::classify(&current) {
+                Ok(LinkTarget::Short { url }) => {
+                    current = self.resolver.api().expand_short(url).await?;
+                }
+                Ok(LinkTarget::BangumiSeason { season_id }) => {
+                    let season = self.resolver.api().season(None, Some(season_id)).await?;
+                    return Ok(resolver::media_list_from_season(&season));
+                }
+                Ok(LinkTarget::BangumiMedia { media_id }) => {
+                    let season_id = self.resolver.api().media_season(media_id).await?;
+                    let season = self.resolver.api().season(None, Some(season_id)).await?;
+                    return Ok(resolver::media_list_from_season(&season));
+                }
+                Ok(LinkTarget::Video { bvid, aid, .. }) => {
+                    let view = self.resolver.api().view(bvid, aid).await?;
+                    if view.pages.len() > 1 {
+                        return Ok(resolver::media_list_from_view(&view));
+                    }
+                    return Err(Error::fatal(
+                        0,
+                        format!("该视频仅 1 个分P，请使用单视频解析下载：{input}"),
+                    ));
+                }
+                _ => break,
+            }
+        }
         let api = SharedListApi(Arc::clone(&self.list_api));
         ListResolver::with_options(api, options)
-            .collect(input)
+            .collect(&current)
             .await
     }
 
@@ -434,12 +527,25 @@ impl<A: BiliApi> Driver<A> {
         self.store.list_tasks(completed, limit)
     }
 
-    /// 删除一条任务记录（CLI tasks clean 用；completed 选择删哪张表）。
+    /// 删除一条任务记录（CLI tasks clean / GUI 清理用；completed 选择删哪张表）。
     ///
     /// 语义与 store 一致：先丢弃该任务的待定快照再删，避免对已删行做 UPDATE；
-    /// CLI 只经本门面删除，不直接依赖 store 的写能力。
+    /// 删除**未完成**任务（completed=false）时，尽力清理磁盘上残留的 `video_/audio_/
+    /// output_/remux_` 临时文件以回收空间；已完成任务绝不误删交付成品。
     pub fn delete_task(&self, task_id: &str, completed: bool) -> Result<()> {
-        self.store.delete_task(task_id, completed)
+        let temp_dir = if !completed {
+            self.store
+                .get_task(task_id)?
+                .and_then(|task| task.delivery_dir)
+                .or_else(|| Some(self.config.output_dir.clone()))
+        } else {
+            None
+        };
+        self.store.delete_task(task_id, completed)?;
+        if let Some(dir) = temp_dir {
+            download::cleanup_task_temp_files(&dir, task_id);
+        }
+        Ok(())
     }
 
     /// 取走异步写错误槽（界面层展示/记日志）。
@@ -454,17 +560,17 @@ impl<A: BiliApi> Driver<A> {
 
     /// 用稳定身份重新取流：投稿按 cid 反查分P，番剧按 ep_id 重取。
     ///
-    /// 供 download 的 ReResolve 闭环调用；校验新身份与旧身份一致（防止
-    /// 分P/剧集错位导致下错内容）。
+    /// 供 download 的 ReResolve 闭环与任务重试调用：优先按 `identity` 记录的
+    /// `(qn, codecid, audio_id)` 精确还原选流偏好，避免手选画质在重取流时
+    /// 漂移回默认画质；若原音质已因权限变化不可用，再回退到自动选音质
+    /// （上层 download 会检测流规格变化并重置失配临时文件，防止跨流拼接）。
     pub(crate) async fn re_resolve(&self, identity: &TaskIdentity) -> Result<ResolvedMedia> {
-        let media = match identity.kind {
+        let target = match identity.kind {
             MediaKind::Bangumi => {
                 let ep_id = identity.ep_id.ok_or_else(|| {
                     Error::fatal(0, "番剧任务身份缺 ep_id，无法重新取流（需重新输入链接）")
                 })?;
-                self.resolver
-                    .resolve_target(LinkTarget::BangumiEp { ep_id })
-                    .await?
+                LinkTarget::BangumiEp { ep_id }
             }
             _ => {
                 if identity.bvid.is_none() && identity.aid.is_none() {
@@ -479,16 +585,83 @@ impl<A: BiliApi> Driver<A> {
                     .view(identity.bvid.clone(), identity.aid)
                     .await?;
                 let page = locate_page(&view, identity.cid);
-                let target = LinkTarget::Video {
+                LinkTarget::Video {
                     bvid: identity.bvid.clone().or(view.bvid.clone()),
                     aid: identity.aid.or(view.aid),
                     page,
-                };
-                self.resolver.resolve_target(target).await?
+                }
             }
+        };
+        let exact_pref = preference_from_identity(identity);
+        let media = match self
+            .resolver
+            .resolve_target_with_pref(target.clone(), &exact_pref)
+            .await
+        {
+            Ok(media) => media,
+            Err(error) if exact_pref.audio_id.is_some() && error.message.contains("请求音质") =>
+            {
+                let mut fallback = exact_pref;
+                fallback.audio_id = None;
+                self.resolver
+                    .resolve_target_with_pref(target, &fallback)
+                    .await?
+            }
+            Err(error) => return Err(error),
         };
         verify_same_identity(identity, &media.identity)?;
         Ok(media)
+    }
+
+    /// 按任务身份重新解析（供 CLI/GUI 重试任务保留原分P、画质、编码与音质）。
+    pub async fn resolve_for_identity(&self, identity: &TaskIdentity) -> Result<ResolvedMedia> {
+        self.re_resolve(identity).await
+    }
+}
+
+/// 从已持久化的任务身份还原选流偏好（重试/ReResolve 共用，避免回退成默认自动画质）。
+pub fn preference_from_identity(identity: &TaskIdentity) -> StreamPreference {
+    let mut pref = StreamPreference::default();
+    if identity.qn == 0 && identity.audio_id != 0 {
+        pref.audio_only = true;
+    } else if identity.qn != 0 {
+        pref.qn = Some(identity.qn);
+    }
+    if identity.codecid != 0 {
+        let mut order = vec![identity.codecid];
+        for codec in [13, 12, 7] {
+            if !order.contains(&codec) {
+                order.push(codec);
+            }
+        }
+        pref.codec_order = order;
+    }
+    if identity.audio_id != 0 {
+        pref.audio_id = Some(identity.audio_id);
+        pref.prefer_hires = identity.audio_id == 30251;
+        pref.prefer_dolby = identity.audio_id == 30250;
+    }
+    pref
+}
+
+/// 单任务子控制句柄的 RAII 守卫：下载结束/异常/取消离开作用域时自动从注册表移除。
+pub(crate) struct TaskControlGuard {
+    task_id: String,
+    control: DownloadControl,
+    registry: Arc<Mutex<HashMap<String, DownloadControl>>>,
+}
+
+impl TaskControlGuard {
+    pub(crate) fn control(&self) -> &DownloadControl {
+        &self.control
+    }
+}
+
+impl Drop for TaskControlGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.registry.lock() {
+            map.remove(&self.task_id);
+        }
     }
 }
 
@@ -685,5 +858,59 @@ mod tests {
             ProxyMode::Manual("http://127.0.0.1:7890".into())
         );
         assert_eq!(driver.config().engine.rate_bps, 1024.0 * 1024.0);
+    }
+
+    #[test]
+    fn preference_from_identity_locks_exact_rendition() {
+        let mut id = identity(11);
+        id.qn = 80;
+        id.codecid = 7;
+        id.audio_id = 30251;
+        let pref = preference_from_identity(&id);
+        assert_eq!(pref.qn, Some(80));
+        assert_eq!(pref.codec_order.first().copied(), Some(7));
+        assert_eq!(pref.audio_id, Some(30251));
+        assert!(pref.prefer_hires);
+        assert!(!pref.prefer_dolby);
+    }
+
+    #[test]
+    fn delete_unfinished_task_cleans_temp_files_but_completed_keeps_delivery() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let data_dir = dir.path().join("data");
+        let out_dir = dir.path().join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let config = DriverConfig::with_data_dir(&data_dir).with_output_dir(&out_dir);
+        let driver = Driver::new(config).unwrap();
+
+        let id = identity(99);
+        let tid = task_id_for(&id);
+        let mut stored = StoredTask::new(&tid, id.clone(), "清理测试", 1000);
+        stored.delivery_dir = Some(out_dir.clone());
+        driver.store().add_task(&stored).unwrap();
+
+        let v_tmp = out_dir.join(format!("video_{tid}.m4s"));
+        let a_tmp = out_dir.join(format!("audio_{tid}.m4a"));
+        let o_tmp = out_dir.join(format!("output_{tid}.mp4"));
+        let final_mp4 = out_dir.join("成品视频.mp4");
+        std::fs::write(&v_tmp, b"v").unwrap();
+        std::fs::write(&a_tmp, b"a").unwrap();
+        std::fs::write(&o_tmp, b"o").unwrap();
+        std::fs::write(&final_mp4, b"final").unwrap();
+
+        driver.delete_task(&tid, false).unwrap();
+        assert!(!v_tmp.exists());
+        assert!(!a_tmp.exists());
+        assert!(!o_tmp.exists());
+        assert!(final_mp4.exists(), "成品视频不得被误删");
+
+        // 已完成任务删除记录时不得删除交付成品。
+        driver.store().add_task(&stored).unwrap();
+        driver
+            .store()
+            .complete_task_with_path(&tid, 2000, Some(final_mp4.clone()))
+            .unwrap();
+        driver.delete_task(&tid, true).unwrap();
+        assert!(final_mp4.exists());
     }
 }

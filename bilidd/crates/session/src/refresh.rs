@@ -668,9 +668,7 @@ impl RefreshService {
         if let Ok(mut backup) = self.backup.lock() {
             *backup = Some(current.clone());
         }
-        if let Err(error) = self.store.save(&new_credentials) {
-            return Err(error);
-        }
+        self.store.save(&new_credentials)?;
         for cookie in new_credentials.cookie_entries() {
             self.http.install_cookie(cookie);
         }
@@ -1167,10 +1165,12 @@ mod tests {
         Error(Error),
     }
 
+    type RecordedCall = (String, Vec<(String, String)>);
+
     struct StubHttp {
         queue: Mutex<VecDeque<StubReply>>,
-        gets: Mutex<Vec<(String, Vec<(String, String)>)>>,
-        posts: Mutex<Vec<(String, Vec<(String, String)>)>>,
+        gets: Mutex<Vec<RecordedCall>>,
+        posts: Mutex<Vec<RecordedCall>>,
         installed: Mutex<Vec<CookieEntry>>,
     }
 
@@ -1274,7 +1274,11 @@ mod tests {
     }
 
     fn hex_decode(text: &str) -> Vec<u8> {
-        assert!(text.len() % 2 == 0, "hex 长度必须为偶数: {}", text.len());
+        assert!(
+            text.len().is_multiple_of(2),
+            "hex 长度必须为偶数: {}",
+            text.len()
+        );
         (0..text.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())

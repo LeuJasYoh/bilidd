@@ -8,6 +8,7 @@
 //! - Merging → Queued：mux 的 output_ 残留恢复（D10）保证重合并不重下；
 //! - Paused 保持 Paused：暂停是用户意图，崩溃不能擅自恢复下载；
 //! - Queued/Completed/Failed 不变。
+//!
 //! data 损坏的行无法安全改写：原样保留并上报 corrupted，由上层（CLI）决定
 //! 标记失败或删除——这就是"running → 可恢复/failed"的 failed 分支入口。
 //!

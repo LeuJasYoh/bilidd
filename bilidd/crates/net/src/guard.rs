@@ -99,8 +99,10 @@ mod tests {
         assert_eq!(breaker.state(), BreakerState::Closed);
         assert!(breaker.allow_request());
         // 即使喂风控信号，占位实现也不打开（Wave1 无熔断逻辑，M2 实现）。
-        let mut signals = RiskSignals::default();
-        signals.http_status = 412;
+        let signals = RiskSignals {
+            http_status: 412,
+            ..RiskSignals::default()
+        };
         breaker.record_risk(&signals);
         assert!(breaker.allow_request());
         breaker.record_success();
@@ -113,6 +115,6 @@ mod tests {
         let limiter: std::sync::Arc<dyn RateLimiter> = std::sync::Arc::new(NoopRateLimiter);
         let breaker: std::sync::Arc<dyn CircuitBreaker> = std::sync::Arc::new(NoopBreaker);
         assert!(breaker.allow_request());
-        let _ = limiter.acquire();
+        drop(limiter.acquire());
     }
 }

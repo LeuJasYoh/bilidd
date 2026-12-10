@@ -206,24 +206,83 @@ pub fn remux_audio(
     opts: &MergeOptions,
     on_progress: &mut dyn FnMut(u32),
 ) -> Result<PathBuf> {
+    remux_audio_to(job, job.audio_ext, opts, on_progress)
+}
+
+/// 独立音频 remux 到指定目标容器扩展名（如 audio_*.m4a → *.flac / *.m4a）。
+pub fn remux_audio_to(
+    job: &RemuxJob<'_>,
+    out_ext: &str,
+    opts: &MergeOptions,
+    on_progress: &mut dyn FnMut(u32),
+) -> Result<PathBuf> {
     let iname = temp_audio_name(job.task_id, job.audio_ext);
-    let rname = temp_remux_name(job.task_id, job.audio_ext);
-    let dir_abs = std::fs::canonicalize(job.dir).unwrap_or_else(|_| job.dir.to_path_buf());
-    let plan = plan_remux(
-        job.dir.join(&iname).is_file(),
-        job.dir.join(&rname).is_file(),
-    );
+    let rname = temp_remux_name(job.task_id, out_ext);
+    remux_single(
+        job.exe,
+        job.dir,
+        &iname,
+        &rname,
+        out_ext,
+        job.final_stem,
+        "音频临时文件缺失，需重新下载。",
+        opts,
+        on_progress,
+    )
+}
+
+/// 独立视频 remux（无音轨投稿 fMP4 → mp4/mkv）并交付。
+#[allow(clippy::too_many_arguments)]
+pub fn remux_video(
+    exe: &Path,
+    dir: &Path,
+    task_id: &str,
+    video_ext: &str,
+    out_ext: &str,
+    final_stem: &str,
+    opts: &MergeOptions,
+    on_progress: &mut dyn FnMut(u32),
+) -> Result<PathBuf> {
+    let iname = temp_video_name(task_id, video_ext);
+    let rname = temp_remux_name(task_id, out_ext);
+    remux_single(
+        exe,
+        dir,
+        &iname,
+        &rname,
+        out_ext,
+        final_stem,
+        "视频临时文件缺失，需重新下载。",
+        opts,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn remux_single(
+    exe: &Path,
+    dir: &Path,
+    iname: &str,
+    rname: &str,
+    out_ext: &str,
+    final_stem: &str,
+    missing_msg: &str,
+    opts: &MergeOptions,
+    on_progress: &mut dyn FnMut(u32),
+) -> Result<PathBuf> {
+    let dir_abs = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let plan = plan_remux(dir.join(iname).is_file(), dir.join(rname).is_file());
     match plan {
         MergePlan::MissingInputs => {
-            return Err(Error::re_resolve(0, "音频临时文件缺失，需重新下载。"));
+            return Err(Error::re_resolve(0, missing_msg));
         }
         MergePlan::AlreadyMerged => {
             // 崩溃恢复：remux 已完成未改名。
         }
         MergePlan::RunFfmpeg => {
-            let args = argv::remux_args(&dir_abs.join(&iname), &dir_abs.join(&rname));
+            let args = argv::remux_args(&dir_abs.join(iname), &dir_abs.join(rname));
             let outcome = runner::run_ffmpeg(
-                job.exe,
+                exe,
                 &args,
                 Some(&dir_abs),
                 opts.duration,
@@ -233,9 +292,9 @@ pub fn remux_audio(
             outcome.into_result()?;
         }
     }
-    let final_name = format!("{}.{}", job.final_stem, job.audio_ext);
-    let delivered = deliver_rename(job.dir, &rname, &final_name, opts.conflict)?;
-    safe_remove(job.dir, &[iname]);
+    let final_name = format!("{final_stem}.{out_ext}");
+    let delivered = deliver_rename(dir, rname, &final_name, opts.conflict)?;
+    safe_remove(dir, &[iname.to_owned()]);
     Ok(delivered)
 }
 

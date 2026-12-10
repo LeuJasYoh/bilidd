@@ -33,41 +33,64 @@ impl ControlAction {
     }
 }
 
-/// 执行控制（scope 只做定位/校验，内核作用于全局）。
+/// 执行控制：scope=task 走单任务子句柄（不波及其它并发任务）；all/batch 走全局控制。
 pub fn control(
     state: &AppState,
     action: ControlAction,
     request: ControlRequest,
 ) -> CmdResult<ControlResult> {
     let core = state.core()?;
-    let mut note = None;
-    match &request.scope {
-        ControlScope::All => {}
-        ControlScope::Task(_) => {
-            note = Some("作用于全部任务".to_owned());
+    let (applied, note) = match &request.scope {
+        ControlScope::All => {
+            match action {
+                ControlAction::Pause => {
+                    core.pause();
+                }
+                ControlAction::Resume => {
+                    core.resume();
+                }
+                ControlAction::Cancel => {
+                    core.cancel();
+                }
+            }
+            ("all", None)
+        }
+        ControlScope::Task(task_id) => {
+            let changed = match action {
+                ControlAction::Pause => core.pause_task(task_id),
+                ControlAction::Resume => core.resume_task(task_id),
+                ControlAction::Cancel => core.cancel_task(task_id),
+            };
+            let note = if changed {
+                None
+            } else {
+                Some("该任务当前不在活跃下载态（已暂停任务请点「重试」续传）".to_owned())
+            };
+            ("task", note)
         }
         ControlScope::Batch(batch_id) => {
-            if !state.runtime.has_batch(batch_id) {
-                note = Some("该批量已结束，控制作用于全部任务".to_owned());
-            } else {
-                note = Some("作用于全部任务".to_owned());
+            match action {
+                ControlAction::Pause => {
+                    core.pause();
+                }
+                ControlAction::Resume => {
+                    core.resume();
+                }
+                ControlAction::Cancel => {
+                    core.cancel();
+                }
             }
+            let note = if !state.runtime.has_batch(batch_id) {
+                Some("该批量已结束，控制作用于全部任务".to_owned())
+            } else {
+                Some("作用于全部任务".to_owned())
+            };
+            ("all", note)
         }
-    }
-    match action {
-        ControlAction::Pause => {
-            core.pause();
-        }
-        ControlAction::Resume => {
-            core.resume();
-        }
-        ControlAction::Cancel => {
-            core.cancel();
-        }
-    }
+    };
     Ok(ControlResult {
         action: action.name().to_owned(),
-        applied: "all".to_owned(),
+        applied: applied.to_owned(),
         scope: request.scope,
         note,
     })

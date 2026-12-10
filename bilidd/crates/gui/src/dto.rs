@@ -147,6 +147,9 @@ pub struct ResolvePreview {
     pub duration: Option<u64>,
     /// 时长人话（mm:ss / h:mm:ss）。
     pub duration_text: String,
+    /// 发布时间（unix 秒，供单视频命名模板 `{date}` 真预览）。
+    #[serde(default)]
+    pub pubdate: Option<u64>,
     /// 本次选中的画质 qn。
     pub qn: u32,
     /// 画质展示名。
@@ -161,15 +164,27 @@ pub struct ResolvePreview {
     pub audio_name: String,
     /// 是否 DRM 保护（true 时不可下载）。
     pub is_drm: bool,
+    /// 是否仅获取到试看片段（非会员番剧/充电专属试看）。
+    #[serde(default)]
+    pub is_preview: bool,
     /// 会员/播放器能力提示（无则 None）。
     pub quality_hint: Option<String>,
     /// 选中流的明细（视频+音频）。
     pub files: Vec<FileOption>,
+    /// 实际可用的视频画质 qn 列表（降序去重，供前端动态禁用不存在档位）。
+    #[serde(default)]
+    pub available_qns: Vec<u32>,
+    /// 实际可用的视频编码 codecid 列表。
+    #[serde(default)]
+    pub available_codecs: Vec<u32>,
+    /// 实际可用的音质 id 列表（降序去重）。
+    #[serde(default)]
+    pub available_audios: Vec<u32>,
     /// 视频流估算字节（按时长×带宽；真实大小以探测为准）。
     pub estimated_bytes: Option<u64>,
     /// 估算大小人话。
     pub estimated_text: String,
-    /// 分P（首版为空，G4 预留）。
+    /// 多P 投稿的分P 列表（单P 或番剧为空）。
     pub pages: Vec<PageOption>,
 }
 
@@ -188,6 +203,9 @@ pub struct ListItemView {
     pub ep_id: Option<u64>,
     /// 番剧季 ss 号。
     pub season_id: Option<u64>,
+    /// 多P 投稿分P 序号（1 起；普通列表条目为 None）。
+    #[serde(default)]
+    pub page: Option<u32>,
     /// 标题。
     pub title: String,
     /// UP 主/作者。
@@ -253,6 +271,10 @@ pub struct DownloadOptions {
     pub list_subdir: Option<bool>,
     /// UP 主分层（批量；None 默认 false）。
     pub owner_subdir: Option<bool>,
+    /// 仅下载音频轨（true 时 remux 输出纯音频文件）。
+    pub audio_only: Option<bool>,
+    /// 显式允许下载试看片段（默认 false 拦截试看）。
+    pub allow_preview: Option<bool>,
 }
 
 /// 单任务下载请求。
@@ -648,6 +670,7 @@ mod tests {
                 aid: None,
                 ep_id: None,
                 season_id: None,
+                page: None,
                 title: "视频".into(),
                 owner: "UP".into(),
                 duration: Some(600),

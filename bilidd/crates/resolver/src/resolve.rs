@@ -14,7 +14,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use contract::{
-    Error, FileRole, FileSpec, MediaKind, ResolvedMedia, Result, StreamPreference, TaskIdentity,
+    Error, FileRole, FileSpec, MediaKind, MediaPage, ResolvedMedia, Result, StreamPreference,
+    TaskIdentity,
 };
 
 use crate::api::BiliApi;
@@ -24,7 +25,7 @@ use crate::parse::{self, Episode, PlayurlInfo, SeasonInfo};
 use crate::select::{self, SelectedStreams};
 
 /// 编排选项：选流偏好 + 番剧路线 + 分P 覆盖 + dm_img 熵种子。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ResolveOptions {
     /// 选流偏好（qn/codec_order/audio 优先级）。
     pub pref: StreamPreference,
@@ -34,17 +35,6 @@ pub struct ResolveOptions {
     pub page: Option<u32>,
     /// dm_img 随机种子（None = 每次用系统熵；测试固定值）。
     pub dm_seed: Option<u64>,
-}
-
-impl Default for ResolveOptions {
-    fn default() -> Self {
-        Self {
-            pref: StreamPreference::default(),
-            route: PgcRoute::default(),
-            page: None,
-            dm_seed: None,
-        }
-    }
 }
 
 /// 解析器：持有 API 接缝与选项，可复用于同一账号的一批任务。
@@ -113,8 +103,8 @@ impl<A: BiliApi> Resolver<A> {
             .await
     }
 
-    /// 已分类目标 + 本次选流偏好覆盖（内部：resolve / resolve_with_pref 共用）。
-    async fn resolve_target_with_pref(
+    /// 已分类目标 + 本次选流偏好覆盖（供 driver 重解析/重试保留原流规格）。
+    pub async fn resolve_target_with_pref(
         &self,
         target: LinkTarget,
         pref: &StreamPreference,
@@ -223,8 +213,12 @@ impl<A: BiliApi> Resolver<A> {
             .playurl_video(identity_bvid.clone(), aid, cid, dm_seed)
             .await?;
         parse::reject_drm(&info)?;
-        let streams = self.select_streams(&info, pref)?;
+        let dash = info.dash_required()?;
+        let streams = select::select_streams(dash, pref)?;
         let files = build_files(&streams)?;
+        let available_qns = select::available_video_qns(dash);
+        let available_codecs = select::available_video_codecs(dash);
+        let available_audios = select::available_audio_ids(dash);
 
         let base_title = view.title.clone().unwrap_or_default();
         let part = page_info
@@ -242,6 +236,20 @@ impl<A: BiliApi> Resolver<A> {
             .and_then(|p| p.duration)
             .or(view.duration)
             .or_else(|| info.duration_secs());
+        let pages: Vec<MediaPage> = if view.pages.len() > 1 {
+            view.pages
+                .iter()
+                .enumerate()
+                .map(|(idx, p)| MediaPage {
+                    page: p.page.unwrap_or(idx as u32 + 1),
+                    cid: p.cid,
+                    part: p.part.clone().unwrap_or_default(),
+                    duration: p.duration,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         Ok(ResolvedMedia {
             identity: TaskIdentity {
@@ -251,16 +259,27 @@ impl<A: BiliApi> Resolver<A> {
                 cid,
                 ep_id: None,
                 season_id: None,
-                qn: streams.video.id,
-                codecid: select::effective_codecid(&streams.video),
-                audio_id: streams.audio.id,
+                qn: streams.video.as_ref().map(|v| v.id).unwrap_or(0),
+                codecid: streams
+                    .video
+                    .as_ref()
+                    .map(select::effective_codecid)
+                    .unwrap_or(0),
+                audio_id: streams.audio.as_ref().map(|a| a.id).unwrap_or(0),
             },
             title,
             owner: view.owner.and_then(|o| o.name).unwrap_or_default(),
             cover_url: view.pic,
             duration,
+            pubdate: view.pubdate.filter(|t| *t > 0),
             files,
             is_drm: false,
+            is_preview: info.is_preview,
+            preview_allowed: pref.allow_preview,
+            available_qns,
+            available_codecs,
+            available_audios,
+            pages,
         })
     }
 
@@ -310,9 +329,14 @@ impl<A: BiliApi> Resolver<A> {
             )
             .await?;
         parse::reject_drm(&info)?;
-        let streams = self.select_streams(&info, pref)?;
+        let dash = info.dash_required()?;
+        let streams = select::select_streams(dash, pref)?;
         let files = build_files(&streams)?;
+        let available_qns = select::available_video_qns(dash);
+        let available_codecs = select::available_video_codecs(dash);
+        let available_audios = select::available_audio_ids(dash);
 
+        let is_preview = info.is_preview || looks_like_pgc_preview(episode, &info);
         let season_title = season.title.clone().unwrap_or_default();
         let ep_title = episode.display_title();
         let duration = info
@@ -332,9 +356,13 @@ impl<A: BiliApi> Resolver<A> {
                 cid: episode.cid,
                 ep_id: Some(episode.ep_id),
                 season_id: Some(season.season_id),
-                qn: streams.video.id,
-                codecid: select::effective_codecid(&streams.video),
-                audio_id: streams.audio.id,
+                qn: streams.video.as_ref().map(|v| v.id).unwrap_or(0),
+                codecid: streams
+                    .video
+                    .as_ref()
+                    .map(select::effective_codecid)
+                    .unwrap_or(0),
+                audio_id: streams.audio.as_ref().map(|a| a.id).unwrap_or(0),
             },
             title: join_series_title(&season_title, &ep_title),
             owner: season
@@ -344,22 +372,19 @@ impl<A: BiliApi> Resolver<A> {
                 .unwrap_or_default(),
             cover_url: cover,
             duration,
+            pubdate: episode.pub_time.filter(|t| *t > 0),
             files,
             is_drm: false,
+            is_preview,
+            preview_allowed: pref.allow_preview,
+            available_qns,
+            available_codecs,
+            available_audios,
+            pages: Vec::new(),
         })
     }
 
     // ---------- 内部工具 ----------
-
-    /// 按**调用方传入**的偏好选流（resolve 传构造偏好，resolve_with_pref 传覆盖）。
-    fn select_streams(
-        &self,
-        info: &PlayurlInfo,
-        pref: &StreamPreference,
-    ) -> Result<SelectedStreams> {
-        let dash = info.dash_required()?;
-        select::select_streams(dash, pref)
-    }
 
     /// dm_img 熵种子：无固定种子时用系统时间纳秒 + 进程 id（每次随机有熵）。
     fn dm_seed(&self) -> u64 {
@@ -389,17 +414,40 @@ pub struct MediaSummary {
     pub duration: Option<u64>,
 }
 
-/// 视频 + 音频 FileSpec（URL/backup/deadline 只在此层出现，D1）。
+/// 番剧试看兜底判定：即使接口未返回 is_preview，若标有会员/付费角标且返回流
+/// 时长显著短于正片时长（≤6分10秒且不足正片 60%），仍识别为试看片段。
+fn looks_like_pgc_preview(episode: &Episode, info: &PlayurlInfo) -> bool {
+    let badge = episode.badge.as_deref().unwrap_or("");
+    let paid_badge = badge.contains("会员") || badge.contains("付费") || badge.contains("限免");
+    if !paid_badge {
+        return false;
+    }
+    match (episode.duration, info.timelength) {
+        (Some(full_ms), Some(tl_ms)) if full_ms > 420_000 && tl_ms > 0 && tl_ms <= 370_000 => {
+            tl_ms.saturating_mul(10) < full_ms.saturating_mul(6)
+        }
+        _ => false,
+    }
+}
+
+/// 视频 / 音频 FileSpec（URL/backup/deadline 只在此层出现，D1；支持单轨）。
 fn build_files(streams: &SelectedStreams) -> Result<Vec<FileSpec>> {
-    Ok(vec![
-        build_file(
-            &streams.video,
+    let mut files = Vec::with_capacity(2);
+    if let Some(video) = &streams.video {
+        files.push(build_file(
+            video,
             FileRole::Video,
-            streams.video.id,
-            select::effective_codecid(&streams.video),
-        )?,
-        build_file(&streams.audio, FileRole::Audio, streams.audio.id, 0)?,
-    ])
+            video.id,
+            select::effective_codecid(video),
+        )?);
+    }
+    if let Some(audio) = &streams.audio {
+        files.push(build_file(audio, FileRole::Audio, audio.id, 0)?);
+    }
+    if files.is_empty() {
+        return Err(Error::fatal(0, "未选中任何可下载的音视频流"));
+    }
+    Ok(files)
 }
 
 fn build_file(

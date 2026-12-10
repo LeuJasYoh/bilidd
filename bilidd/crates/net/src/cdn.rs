@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn dedup_same_host_in_both_layers() {
         let original = "https://node-a.example.com/video.m4s".to_owned();
-        let candidates = candidate_urls(&[original.clone()], &servers(), true);
+        let candidates = candidate_urls(std::slice::from_ref(&original), &servers(), true);
         assert_eq!(candidates.iter().filter(|u| **u == original).count(), 1);
         assert_eq!(candidates.len(), 3);
     }
@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn all_filtered_falls_back_to_raw() {
         let pcdn = "https://x.pcdn.example.net/video.m4s".to_owned();
-        let candidates = candidate_urls(&[pcdn.clone()], &servers(), true);
+        let candidates = candidate_urls(std::slice::from_ref(&pcdn), &servers(), true);
         // 差链接胜过没链接：回退原始，且仍生成镜像层。
         assert!(candidates.contains(&pcdn));
         assert_eq!(candidates.len(), 4);
@@ -662,7 +662,7 @@ mod tests {
     fn mall_course_skips_replacement() {
         for path in ["/mallxcodeboss/v.m4s", "/v.m4s?gen=playurlv2_itemsvideo"] {
             let url = format!("https://upos-origin.example.net{path}");
-            let candidates = candidate_urls(&[url.clone()], &servers(), true);
+            let candidates = candidate_urls(std::slice::from_ref(&url), &servers(), true);
             assert_eq!(candidates, vec![url]);
         }
     }

@@ -428,6 +428,8 @@ pub struct ListItem {
     pub ep_id: Option<u64>,
     /// 番剧季/合集 ss 号（仅 Bangumi；与 ep_id 二选一或同时存在）。
     pub season_id: Option<u64>,
+    /// 多P 投稿的分P 序号（1 起；单P 视频与普通列表条目为 None）。
+    pub page: Option<u32>,
     /// 标题。
     pub title: String,
     /// UP 主/作者名（列表响应不带时为空字符串，不额外补请求）。
@@ -701,6 +703,7 @@ fn space_item(raw: &Value) -> ListItem {
                 .pointer("/meta/id")
                 .and_then(Value::as_u64)
                 .filter(|id| *id > 0),
+            page: None,
             title: str_field(raw, "title").unwrap_or_default(),
             owner: owner_of(raw),
             duration: None,
@@ -779,11 +782,99 @@ pub fn make_item(
         aid,
         ep_id,
         season_id,
+        page: None,
         title,
         owner,
         duration,
         pubdate,
         unsupported_reason,
+    }
+}
+
+/// 多P 投稿元数据 → 批量列表（每页一条 Video，携带 `page` 序号，供批量预览勾选）。
+pub fn media_list_from_view(view: &parse::ViewInfo) -> MediaList {
+    let base_title = view.title.clone().unwrap_or_default();
+    let owner = view
+        .owner
+        .as_ref()
+        .and_then(|o| o.name.clone())
+        .unwrap_or_default();
+    let pubdate = view.pubdate.filter(|t| *t > 0);
+    let items: Vec<ListItem> = view
+        .pages
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let page_no = p.page.unwrap_or(idx as u32 + 1);
+            let part = p.part.as_deref().unwrap_or("").trim();
+            let title = if part.is_empty() {
+                format!("{base_title} - P{page_no}")
+            } else {
+                format!("{base_title} - P{page_no} {part}")
+            };
+            ListItem {
+                kind: ListItemKind::Video,
+                bvid: view.bvid.clone(),
+                aid: view.aid,
+                ep_id: None,
+                season_id: None,
+                page: Some(page_no),
+                title,
+                owner: owner.clone(),
+                duration: p.duration,
+                pubdate,
+                unsupported_reason: None,
+            }
+        })
+        .collect();
+    MediaList {
+        title: (!base_title.trim().is_empty()).then_some(base_title),
+        total: Some(items.len() as u64),
+        items,
+        warnings: Vec::new(),
+    }
+}
+
+/// 番剧整季元数据 → 批量列表（正片 `episodes` 优先，附加分区 `section` 随后）。
+pub fn media_list_from_season(season: &parse::SeasonInfo) -> MediaList {
+    let season_title = season.title.clone().unwrap_or_default();
+    let owner = season
+        .up_info
+        .as_ref()
+        .and_then(|o| o.name.clone())
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    let mut seen_ep = HashSet::new();
+    for ep in season.all_episodes() {
+        if ep.ep_id == 0 || !seen_ep.insert(ep.ep_id) {
+            continue;
+        }
+        let ep_title = ep.display_title();
+        let title = match (season_title.trim().is_empty(), ep_title.is_empty()) {
+            (true, true) => format!("ep{}", ep.ep_id),
+            (true, false) => ep_title,
+            (false, true) => season_title.trim().to_owned(),
+            (false, false) => format!("{} - {ep_title}", season_title.trim()),
+        };
+        items.push(ListItem {
+            kind: ListItemKind::Bangumi,
+            bvid: ep.bvid.clone(),
+            aid: ep.aid,
+            ep_id: Some(ep.ep_id),
+            season_id: Some(season.season_id),
+            page: None,
+            title,
+            owner: owner.clone(),
+            duration: ep.duration.map(|ms| ms / 1000),
+            pubdate: ep.pub_time.filter(|t| *t > 0),
+            unsupported_reason: None,
+        });
+    }
+    MediaList {
+        title: (!season_title.trim().is_empty()).then_some(season_title),
+        total: Some(items.len() as u64),
+        items,
+        warnings: Vec::new(),
     }
 }
 

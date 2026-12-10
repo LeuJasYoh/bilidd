@@ -69,6 +69,9 @@ pub struct ViewInfo {
     /// 总时长（秒）。
     #[serde(default)]
     pub duration: Option<u64>,
+    /// 发布时间（unix 秒）。
+    #[serde(default)]
+    pub pubdate: Option<u64>,
     /// 作者。
     #[serde(default)]
     pub owner: Option<Owner>,
@@ -339,6 +342,8 @@ pub struct PlayurlInfo {
     pub is_drm: bool,
     /// DRM 技术类型（非 0 亦视为受保护，防御性）。
     pub drm_tech_type: Option<u32>,
+    /// 试看片段标志（PGC 非会员 / 充电专属试看；兼容 bool 与 0/1）。
+    pub is_preview: bool,
 }
 
 impl PlayurlInfo {
@@ -495,9 +500,9 @@ pub fn parse_review_season(raw: &Value) -> Result<u64> {
 
 /// 解析取流载荷（三种信封 + video_info 包装统一后）。
 pub fn parse_playurl(raw: &Value) -> Result<PlayurlInfo> {
-    let body = checked_body(raw)?;
+    let outer = checked_body(raw)?;
     // playinfo_body 返回借用；克隆成自有值后归一（playurl 载荷不大）。
-    let mut body = envelope::playinfo_body(&body).clone();
+    let mut body = envelope::playinfo_body(&outer).clone();
     normalize_dual_keys(&mut body);
     let raw_info: RawPlayurl =
         serde_json::from_value(body.clone()).map_err(|e| malformed("playurl", e))?;
@@ -507,6 +512,9 @@ pub fn parse_playurl(raw: &Value) -> Result<PlayurlInfo> {
         .and_then(Value::as_u64)
         .filter(|t| *t > 0)
         .map(|t| t as u32);
+    let is_preview = json_flag_true(body.get("is_preview"))
+        || json_flag_true(outer.get("is_preview"))
+        || json_flag_true(outer.get("isPreview"));
     Ok(PlayurlInfo {
         quality: raw_info.quality,
         timelength: raw_info.timelength,
@@ -517,7 +525,17 @@ pub fn parse_playurl(raw: &Value) -> Result<PlayurlInfo> {
         durl: raw_info.durl,
         is_drm,
         drm_tech_type,
+        is_preview,
     })
+}
+
+/// 兼容 bool 与整数 0/1 的标志字段读取（B站 PGC 常用整数 1 表示 true）。
+fn json_flag_true(val: Option<&Value>) -> bool {
+    match val {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_u64().is_some_and(|v| v != 0),
+        _ => false,
+    }
 }
 
 /// DRM 守卫（纯函数）：受保护内容一律 Fatal 拒绝，不尝试绕过/解密。
@@ -764,8 +782,10 @@ mod tests {
     #[test]
     fn reject_drm_tech_type_alone_also_rejected() {
         // is_drm 缺失但 drm_tech_type>0：也算受保护（防御性）。
-        let mut info = PlayurlInfo::default();
-        info.drm_tech_type = Some(1);
+        let info = PlayurlInfo {
+            drm_tech_type: Some(1),
+            ..PlayurlInfo::default()
+        };
         assert_eq!(reject_drm(&info).unwrap_err().kind, ErrorKind::Fatal);
         let ok = PlayurlInfo::default();
         assert!(reject_drm(&ok).is_ok());

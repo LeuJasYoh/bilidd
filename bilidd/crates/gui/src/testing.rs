@@ -49,6 +49,7 @@ pub struct ScriptedBackend {
     /// refresh 返回（None → NotNeeded）。
     pub refresh_outcome: Mutex<Option<RefreshOutcome>>,
     /// 导入凭证记录。
+    #[allow(clippy::type_complexity)]
     pub imported: Mutex<Vec<(Vec<(String, String)>, Option<String>)>>,
     /// 控制调用记录（pause/resume/cancel）。
     pub control: Mutex<Vec<&'static str>>,
@@ -382,6 +383,7 @@ pub fn sample_media() -> ResolvedMedia {
         owner: "UP主".into(),
         cover_url: Some("https://example.invalid/cover.jpg".into()),
         duration: Some(600),
+        pubdate: None,
         files: vec![
             FileSpec {
                 role: FileRole::Video,
@@ -407,6 +409,12 @@ pub fn sample_media() -> ResolvedMedia {
             },
         ],
         is_drm: false,
+        is_preview: false,
+        preview_allowed: false,
+        available_qns: vec![80],
+        available_codecs: vec![7],
+        available_audios: vec![30280],
+        pages: vec![],
     }
 }
 
@@ -422,6 +430,7 @@ pub fn sample_media_list() -> MediaList {
                 aid: Some(1),
                 ep_id: None,
                 season_id: None,
+                page: None,
                 title: "视频一".into(),
                 owner: "UP一".into(),
                 duration: Some(600),
@@ -434,6 +443,7 @@ pub fn sample_media_list() -> MediaList {
                 aid: None,
                 ep_id: Some(100),
                 season_id: Some(9),
+                page: None,
                 title: "番剧一".into(),
                 owner: "出品".into(),
                 duration: None,
@@ -446,6 +456,7 @@ pub fn sample_media_list() -> MediaList {
                 aid: None,
                 ep_id: None,
                 season_id: None,
+                page: None,
                 title: "缺失身份".into(),
                 owner: String::new(),
                 duration: None,

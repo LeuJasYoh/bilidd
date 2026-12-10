@@ -1279,9 +1279,10 @@ mod tests {
     }
 
     fn risk_412() -> crate::classify::RiskSignals {
-        let mut signals = crate::classify::RiskSignals::default();
-        signals.http_status = 412;
-        signals
+        crate::classify::RiskSignals {
+            http_status: 412,
+            ..crate::classify::RiskSignals::default()
+        }
     }
 
     #[test]

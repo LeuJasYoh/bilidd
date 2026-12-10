@@ -106,14 +106,20 @@ pub fn seed_from_stored(stored: &StoredTask, meta: Option<&TaskMeta>) -> TaskSee
             None
         },
         qn: identity.qn,
-        container: meta.and_then(|meta| meta.container.clone()),
+        container: meta
+            .and_then(|meta| meta.container.clone())
+            .or_else(|| stored.output_path.as_deref().and_then(container_from_path)),
         created_at: stored.created_time,
         finished_at: stored.completed_time,
         list_name: meta.and_then(|meta| meta.list_name.clone()),
         error: meta.and_then(|meta| meta.error.clone()),
-        cover_url: meta.and_then(|meta| meta.cover_url.clone()),
-        // 交付路径只来自 Runtime 缓存（进程内）；重启/未完成时为 None。
-        path: meta.and_then(|meta| meta.path.clone()),
+        cover_url: meta
+            .and_then(|meta| meta.cover_url.clone())
+            .or_else(|| stored.cover.clone()),
+        // 交付路径优先读进程内缓存，重启后回退 SQLite 持久化的 output_path。
+        path: meta
+            .and_then(|meta| meta.path.clone())
+            .or_else(|| stored.output_path.as_ref().map(|p| p.display().to_string())),
     }
 }
 
@@ -188,9 +194,21 @@ pub fn preview_from_resolved(input: &str, media: &ResolvedMedia) -> ResolvePrevi
     if media.is_drm {
         hints.push("内容受 DRM 保护，首版不支持下载".to_owned());
     }
+    if media.is_preview {
+        hints.push("当前登录态仅可获取试看片段（需大会员或充电权限）".to_owned());
+    }
     if let Some(hint) = quality_hint(media.identity.qn) {
         hints.push(hint);
     }
+    let pages: Vec<PageOption> = media
+        .pages
+        .iter()
+        .map(|p| PageOption {
+            page: p.page,
+            cid: p.cid,
+            title: (!p.part.trim().is_empty()).then_some(p.part.clone()),
+        })
+        .collect();
     ResolvePreview {
         input: input.to_owned(),
         kind: media_kind_name(media.identity.kind).to_owned(),
@@ -202,6 +220,7 @@ pub fn preview_from_resolved(input: &str, media: &ResolvedMedia) -> ResolvePrevi
             Some(secs) => format::duration(secs),
             None => format::UNKNOWN.to_owned(),
         },
+        pubdate: media.pubdate,
         qn: media.identity.qn,
         quality: quality_name(media.identity.qn),
         codecid: media.identity.codecid,
@@ -209,16 +228,19 @@ pub fn preview_from_resolved(input: &str, media: &ResolvedMedia) -> ResolvePrevi
         audio_id: media.identity.audio_id,
         audio_name: audio_name(media.identity.audio_id),
         is_drm: media.is_drm,
+        is_preview: media.is_preview,
         quality_hint: if hints.is_empty() {
             None
         } else {
             Some(hints.join("；"))
         },
         files,
+        available_qns: media.available_qns.clone(),
+        available_codecs: media.available_codecs.clone(),
+        available_audios: media.available_audios.clone(),
         estimated_bytes: estimated,
         estimated_text: format::bytes_opt(estimated),
-        // driver 门面（ResolvedMedia）不含分P 列表；G4 需要时由 driver 扩展。
-        pages: Vec::<PageOption>::new(),
+        pages,
     }
 }
 
@@ -234,10 +256,18 @@ pub fn list_item_kind_name(kind: ListItemKind) -> &'static str {
 /// 列表条目 → 单内容解析输入（bv*/av*/ep*/ss*；缺身份字段返回 None）。
 pub fn list_item_input(item: &ListItem) -> Option<String> {
     match item.kind {
-        ListItemKind::Video => item
-            .bvid
-            .clone()
-            .or_else(|| item.aid.map(|aid| format!("av{aid}"))),
+        ListItemKind::Video => {
+            let base = item
+                .bvid
+                .clone()
+                .or_else(|| item.aid.map(|aid| format!("av{aid}")))?;
+            match item.page {
+                Some(page) if page > 0 => {
+                    Some(format!("https://www.bilibili.com/video/{base}?p={page}"))
+                }
+                _ => Some(base),
+            }
+        }
         ListItemKind::Bangumi => item
             .ep_id
             .map(|ep| format!("ep{ep}"))
@@ -255,6 +285,7 @@ pub fn list_item_view(index: usize, item: &ListItem) -> ListItemView {
         aid: item.aid,
         ep_id: item.ep_id,
         season_id: item.season_id,
+        page: item.page,
         title: item.title.clone(),
         owner: item.owner.clone(),
         duration: item.duration,
@@ -303,6 +334,7 @@ pub fn list_item_from_view(view: &ListItemView) -> ListItem {
         aid: view.aid,
         ep_id: view.ep_id,
         season_id: view.season_id,
+        page: view.page,
         title: view.title.clone(),
         owner: view.owner.clone(),
         duration: view.duration,
@@ -568,6 +600,7 @@ mod tests {
             owner: "UP主".into(),
             cover_url: Some("https://example.invalid/cover.jpg".into()),
             duration: Some(600),
+            pubdate: None,
             files: vec![
                 FileSpec {
                     role: FileRole::Video,
@@ -593,6 +626,12 @@ mod tests {
                 },
             ],
             is_drm: false,
+            is_preview: false,
+            preview_allowed: false,
+            available_qns: vec![80],
+            available_codecs: vec![7],
+            available_audios: vec![30280],
+            pages: vec![],
         }
     }
 
@@ -639,6 +678,7 @@ mod tests {
                     aid: Some(1),
                     ep_id: None,
                     season_id: None,
+                    page: None,
                     title: "视频一".into(),
                     owner: "UP".into(),
                     duration: Some(600),
@@ -651,6 +691,7 @@ mod tests {
                     aid: None,
                     ep_id: Some(100),
                     season_id: Some(9),
+                    page: None,
                     title: "番剧一".into(),
                     owner: "出品".into(),
                     duration: None,
@@ -663,6 +704,7 @@ mod tests {
                     aid: None,
                     ep_id: None,
                     season_id: None,
+                    page: None,
                     title: "缺失身份".into(),
                     owner: "".into(),
                     duration: None,

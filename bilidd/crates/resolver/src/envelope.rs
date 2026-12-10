@@ -33,7 +33,7 @@ pub struct Peeled {
 impl Peeled {
     /// 业务码为 0 或缺失时视为成功（只做"码"层面判断，风控 voucher 另行检查）。
     pub fn is_ok(&self) -> bool {
-        self.code.map_or(true, |c| c == 0)
+        self.code.is_none_or(|c| c == 0)
     }
 }
 

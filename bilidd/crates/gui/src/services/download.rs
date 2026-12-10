@@ -37,11 +37,20 @@ pub async fn download_start(
         return Err(CommandError::fatal("请输入视频链接或 BV/av/ep/ss 号"));
     }
     let core = state.core()?;
-    // 手选（qn/codec/audio 任一非默认）→ 本次解析覆盖选流偏好；否则沿用启动配置。
+    // 手选（qn/codec/audio/audio_only/allow_preview 任一非默认）→ 本次解析覆盖选流偏好；
+    // 未手选时优先复用刚解析且未过期的预览缓存，避免「预览→下载」重复请求 API。
     let media = match preference_override(&request.opts) {
         Some(pref) => core.resolve_with(input, pref).await?,
-        None => core.resolve(input).await?,
+        None => match state.runtime.take_fresh_preview(input) {
+            Some(cached) => cached,
+            None => core.resolve(input).await?,
+        },
     };
+    if media.is_preview && !media.preview_allowed {
+        return Err(CommandError::fatal(
+            "当前登录态仅可获取试看片段（需大会员或充电权限），已阻止下载以免误当完整版；如确需下载试看请勾选「仍下载试看片段」",
+        ));
+    }
     let task_id = core.task_id_for(&media.identity);
     let warning = preference_warning(&request.opts, &media);
     let out_dir = output_dir(&request.opts);
@@ -235,7 +244,7 @@ fn render_stem(
         title: media.title.clone(),
         owner: media.owner.clone(),
         qn: media.identity.qn,
-        pubdate: None,
+        pubdate: media.pubdate,
         bvid: media.identity.bvid.clone(),
         task_id: task_id.to_owned(),
     };
@@ -292,6 +301,14 @@ fn preference_override(opts: &DownloadOptions) -> Option<StreamPreference> {
     }
     if let Some(audio) = non_auto(opts.audio.as_deref()) {
         crate::config::apply_audio(&audio, &mut pref);
+        selected = true;
+    }
+    if opts.audio_only == Some(true) {
+        pref.audio_only = true;
+        selected = true;
+    }
+    if opts.allow_preview == Some(true) {
+        pref.allow_preview = true;
         selected = true;
     }
     selected.then_some(pref)

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use contract::Result;
 use mux::{
-    locate, merge_video_audio, remux_audio, ConflictResolution, FFmpegSelection, MergeJob,
-    MergeOptions, RemuxJob, WatchdogConfig,
+    locate, merge_video_audio, remux_audio_to, remux_video, ConflictResolution, FFmpegSelection,
+    MergeJob, MergeOptions, RemuxJob, WatchdogConfig,
 };
 
 /// 一次合并任务描述（全部为已净化/已决策的最终值）。
@@ -29,8 +29,10 @@ pub struct MuxSpec {
     pub final_stem: String,
     /// 时长（秒），合并百分比兜底。
     pub duration: Option<f64>,
-    /// 仅音频（走 remux 而非合并）。
+    /// 仅音频（走 remux_audio_to 而非合并）。
     pub audio_only: bool,
+    /// 仅视频（无音轨投稿，走 remux_video 直出封装）。
+    pub video_only: bool,
 }
 
 /// 合并策略（生产 = ffmpeg；测试 = 假实现）。
@@ -72,7 +74,7 @@ impl MuxStrategy for FfmpegMuxer {
             watchdog: self.watchdog,
         };
         if spec.audio_only {
-            return remux_audio(
+            return remux_audio_to(
                 &RemuxJob {
                     exe: &exe,
                     dir: &spec.dir,
@@ -80,6 +82,19 @@ impl MuxStrategy for FfmpegMuxer {
                     audio_ext: &spec.audio_ext,
                     final_stem: &spec.final_stem,
                 },
+                &spec.out_ext,
+                &options,
+                on_progress,
+            );
+        }
+        if spec.video_only {
+            return remux_video(
+                &exe,
+                &spec.dir,
+                &spec.task_id,
+                &spec.video_ext,
+                &spec.out_ext,
+                &spec.final_stem,
                 &options,
                 on_progress,
             );

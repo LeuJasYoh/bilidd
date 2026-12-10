@@ -43,25 +43,26 @@ fn dual_spelling_playurl_parses_and_selects_snake_case_values() {
 
     // 默认偏好（AV1 > HEVC > AVC）：qn 80 选中 HEVC。
     let selected = select_streams(dash, &StreamPreference::default()).expect("默认偏好应能选流");
-    assert_eq!(selected.video.id, 80);
-    assert_eq!(selected.video.codecid, 12);
+    let sel_video = selected.video.as_ref().expect("应选中视频流");
+    let sel_audio = selected.audio.as_ref().expect("应选中音频流");
+    assert_eq!(sel_video.id, 80);
+    assert_eq!(sel_video.codecid, 12);
     assert_eq!(
-        selected.video.base_url,
+        sel_video.base_url,
         "https://upos-sz-mirrorhw.bilivideo.com/v80_hevc.m4s?deadline=1796480981",
         "snake_case base_url 必须权威（camelCase 值被丢弃）"
     );
     assert_eq!(
-        selected.video.frame_rate.as_deref(),
+        sel_video.frame_rate.as_deref(),
         Some("60.000"),
         "snake_case frame_rate 必须权威（camel 的 CAMEL_RATE 不得漏出）"
     );
     assert!(
-        selected
-            .audio
+        sel_audio
             .base_url
             .starts_with("https://upos-sz-mirrorhw.bilivideo.com/a30280"),
         "音频 URL: {}",
-        selected.audio.base_url
+        sel_audio.base_url
     );
 
     // 指定 AVC：主 URL / backupUrl 双拼写同样以 snake_case 为准。
@@ -71,8 +72,9 @@ fn dual_spelling_playurl_parses_and_selects_snake_case_values() {
         ..Default::default()
     };
     let avc = select_streams(dash, &avc_pref).expect("显式 AVC 偏好应能选流");
-    assert_eq!(avc.video.codecid, 7);
-    let (primary, backups) = stream_urls(&avc.video).expect("AVC 流应有主 URL");
+    let avc_video = avc.video.as_ref().expect("应选中 AVC 视频流");
+    assert_eq!(avc_video.codecid, 7);
+    let (primary, backups) = stream_urls(avc_video).expect("AVC 流应有主 URL");
     assert!(
         primary.starts_with("https://upos-sz-mirrorhw.bilivideo.com/v80_avc.m4s"),
         "primary={primary}"

@@ -104,6 +104,12 @@ pub enum Command {
         /// 音频偏好（缺省 auto：优先 Hi-Res 无损，其次杜比全景声）
         #[arg(long, value_enum, value_name = "AUDIO")]
         audio: Option<AudioChoice>,
+        /// 仅下载音频轨（remux 为纯音频文件）
+        #[arg(long)]
+        audio_only: bool,
+        /// 允许下载试看片段（默认拦截非会员/充电试看）
+        #[arg(long)]
+        allow_preview: bool,
         /// 批量下载开关（列表链接生效；单内容链接只做 --name-template 校验）
         #[command(flatten)]
         batch: BatchArgs,

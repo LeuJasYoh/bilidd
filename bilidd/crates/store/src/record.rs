@@ -35,6 +35,18 @@ pub struct StoredTask {
     /// 旧行无此字段→None（向前兼容）；单视频 get 仍由 -o 决定，不读它。
     #[serde(default)]
     pub delivery_dir: Option<PathBuf>,
+    /// 合并交付后的最终文件路径（持久化，重启后仍可「打开文件」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<PathBuf>,
+    /// 封面静态图地址（仅作 UI 展示，非流媒体 CDN URL；字段名避开 url 遵守 D1 边界）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    /// 自定义交付主干（命名模板渲染结果，retry 时沿用）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_stem: Option<String>,
+    /// 发布时间（unix 秒）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pubdate: Option<u64>,
 }
 
 impl StoredTask {
@@ -62,6 +74,10 @@ impl StoredTask {
             created_time,
             completed_time: None,
             delivery_dir: None,
+            output_path: None,
+            cover: None,
+            final_stem: None,
+            pubdate: None,
         }
     }
 
@@ -266,5 +282,24 @@ mod tests {
         // completed_time 缺失时回退 created_time（不写 0 脏值）。
         t.completed_time = None;
         assert_eq!(TaskRecord::from_task(&t, true).unwrap().time, 1000);
+    }
+
+    #[test]
+    fn json_roundtrip_preserves_phase1_metadata_without_url_key() {
+        let mut t = StoredTask::new("t1", identity(1), "标题", 1000);
+        t.output_path = Some(PathBuf::from("D:/videos/final.mp4"));
+        t.cover = Some("https://i0.hdslb.com/bfs/archive/abc.jpg".into());
+        t.final_stem = Some("2026-01-01_标题".into());
+        t.pubdate = Some(1_700_000_000);
+        let json = t.to_json().unwrap();
+        assert!(
+            !json.contains("url"),
+            "字段名不得包含 url（D1 边界）: {json}"
+        );
+        let back = StoredTask::from_json(&json).unwrap();
+        assert_eq!(back.output_path, t.output_path);
+        assert_eq!(back.cover, t.cover);
+        assert_eq!(back.final_stem, t.final_stem);
+        assert_eq!(back.pubdate, t.pubdate);
     }
 }

@@ -67,8 +67,9 @@ impl ScriptedApi {
     }
 
     /// 登记一条投稿视频（view + playurl；不含媒体文件，文件由 transport 决定）。
+    #[allow(clippy::too_many_arguments)]
     fn add_video(
-        self: &Self,
+        &self,
         bvid: &str,
         aid: u64,
         cid: u64,
@@ -86,6 +87,7 @@ impl ScriptedApi {
                 title: Some(title.to_owned()),
                 pic: None,
                 duration: Some(60),
+                pubdate: None,
                 owner: Some(Owner {
                     mid: Some(1),
                     name: Some(owner.to_owned()),
@@ -133,6 +135,7 @@ impl ScriptedApi {
                 durl: vec![],
                 is_drm: false,
                 drm_tech_type: None,
+                is_preview: false,
             },
         );
     }
@@ -141,8 +144,9 @@ impl ScriptedApi {
     ///
     /// 复用 add_video 的 view/playurl 骨架，再插入一条 116 档 AV1 流；
     /// 媒体文件由测试按返回的两条 URL 自行挂到 transport。
+    #[allow(clippy::too_many_arguments)]
     fn add_multi_pref_video(
-        self: &Self,
+        &self,
         bvid: &str,
         aid: u64,
         cid: u64,
@@ -670,6 +674,7 @@ fn harness_with_pref(pref: StreamPreference) -> Harness {
 
 impl Harness {
     /// 登记一条可完整下载的投稿视频（view + playurl + 媒体文件）。
+    #[allow(clippy::too_many_arguments)]
     fn add_video(&self, bvid: &str, aid: u64, cid: u64, title: &str, owner: &str) {
         let video_url = video_url(bvid);
         let audio_url = audio_url(bvid);
@@ -695,6 +700,7 @@ impl Harness {
     /// 登记一条双档画质视频（qn=116 AV1 / qn=80 AVC）并挂好两条视频流媒体文件。
     ///
     /// 返回 (AV1 URL, AVC URL)，供断言本次实际选了哪一档。
+    #[allow(clippy::too_many_arguments)]
     fn add_multi_pref_video(
         &self,
         bvid: &str,
@@ -743,6 +749,7 @@ fn video_item(bvid: &str, title: &str, owner: &str, pubdate: Option<u64>) -> Lis
         aid: Some(1),
         ep_id: None,
         season_id: None,
+        page: None,
         title: title.to_owned(),
         owner: owner.to_owned(),
         duration: Some(60),
@@ -758,6 +765,7 @@ fn bangumi_item(ep_id: Option<u64>, season_id: Option<u64>, title: &str) -> List
         aid: None,
         ep_id,
         season_id,
+        page: None,
         title: title.to_owned(),
         owner: String::new(),
         duration: Some(1440),
@@ -773,6 +781,7 @@ fn unsupported_item(title: &str, reason: &str) -> ListItem {
         aid: None,
         ep_id: None,
         season_id: None,
+        page: None,
         title: title.to_owned(),
         owner: String::new(),
         duration: None,

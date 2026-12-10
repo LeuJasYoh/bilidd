@@ -338,10 +338,12 @@ mod tests {
         Error(Error),
     }
 
+    type RecordedCall = (String, Vec<(String, String)>);
+
     /// 离线 HTTP 桩：记录调用、弹出脚本回复、模拟 cookie jar。
     struct StubHttp {
         queue: Mutex<VecDeque<StubReply>>,
-        calls: Mutex<Vec<(String, Vec<(String, String)>)>>,
+        calls: Mutex<Vec<RecordedCall>>,
         installed: Mutex<Vec<CookieEntry>>,
     }
 

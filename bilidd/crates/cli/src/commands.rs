@@ -213,6 +213,10 @@ pub struct GetRequest {
     pub codec: Option<CodecChoice>,
     /// --audio（None = 配置文件/默认）。
     pub audio: Option<AudioChoice>,
+    /// --audio-only：仅下载音频轨。
+    pub audio_only: bool,
+    /// --allow-preview：允许下载试看片段。
+    pub allow_preview: bool,
     /// 批量开关（列表链接生效；--yes/--concurrency/--name-template/--owner-subdir/
     /// --no-list-subdir/--redownload）。
     pub batch: BatchArgs,
@@ -240,7 +244,9 @@ pub async fn get(settings: &Settings, request: GetRequest) -> Result<(), CliErro
         collect_inputs(&request.urls, request.input.as_deref()).map_err(CliError::Usage)?;
     // 批量开关即使本次全是单内容链接也先校验（模板/并发写错应尽早以退出码 2 报错）。
     let batch_options = batch_options_from_flags(&request.batch).map_err(CliError::Usage)?;
-    let pref = settings.preference(request.qn, request.codec, request.audio);
+    let mut pref = settings.preference(request.qn, request.codec, request.audio);
+    pref.audio_only = request.audio_only;
+    pref.allow_preview = request.allow_preview;
     let driver = build_driver(settings, pref, request.output.as_deref())?;
     let mode = ProgressMode::detect(settings.quiet, settings.json);
     let total = inputs.len();
@@ -423,18 +429,19 @@ async fn run_batch(
     let unsupported = list.unsupported().count();
     // 确认：只有交互式终端 + 非 --yes + 非 --json 才提示（脚本/管道默认直接下）。
     let interactive = std::io::stdin().is_terminal();
-    if !list.items.is_empty() && should_confirm(json, yes, interactive) {
-        if !prompt_batch_confirm(list.items.len(), supported, unsupported)? {
-            if !json {
-                println!("已取消：未开始下载。");
-            }
-            return Ok(BatchRun {
-                value: Value::Null,
-                failed: 0,
-                paused: 0,
-                declined: true,
-            });
+    if !list.items.is_empty()
+        && should_confirm(json, yes, interactive)
+        && !prompt_batch_confirm(list.items.len(), supported, unsupported)?
+    {
+        if !json {
+            println!("已取消：未开始下载。");
         }
+        return Ok(BatchRun {
+            value: Value::Null,
+            failed: 0,
+            paused: 0,
+            declined: true,
+        });
     }
 
     let reporter = ui::BatchProgress::new(list.items.len(), mode);
@@ -604,6 +611,72 @@ pub fn is_graceful_pause(error: &contract::Error) -> bool {
     driver::is_paused(error)
 }
 
+/// 重试已持久化的任务：按原任务身份（保留分P cid 与画质/编码/音质偏好）解析，
+/// 并沿用原自定义命名主干 `final_stem`。
+async fn run_retry_task(
+    driver: &Driver,
+    settings: &Settings,
+    output_dir: Option<&Path>,
+    task: &StoredTask,
+    mode: ProgressMode,
+    signals: &mut mpsc::UnboundedReceiver<()>,
+) -> Result<ItemOutcome, contract::Error> {
+    ui::phase_message(mode, "正在按原任务规格重新解析…");
+    let spinner = ui::spinner("正在按原任务规格重新解析…", mode);
+    let media = driver.resolve_for_identity(&task.identity).await;
+    if let Some(spinner) = spinner {
+        spinner.finish_and_clear();
+    }
+    let media = media?;
+    if !settings.json && !settings.quiet {
+        ui::print_summary(&media);
+    }
+
+    let task_id = driver::task_id_for(&media.identity);
+    let reporter = ui::ProgressReporter::new(&media.title, mode);
+    let callback = reporter.callback();
+    let result = download_with_pause_stem(
+        driver,
+        &media,
+        output_dir,
+        task.final_stem.as_deref(),
+        callback,
+        signals,
+    )
+    .await;
+
+    match result {
+        Ok(path) => {
+            reporter.finish_success();
+            for warning in driver.take_store_errors() {
+                eprintln!("警告（任务库写入）: {warning}");
+            }
+            if !settings.json {
+                println!("已保存: {}", path.display());
+            }
+            Ok(ItemOutcome::Saved {
+                title: media.title,
+                task_id,
+                path,
+            })
+        }
+        Err(error) if is_graceful_pause(&error) => {
+            reporter.finish_failure();
+            for warning in driver.take_store_errors() {
+                eprintln!("警告（任务库写入）: {warning}");
+            }
+            Ok(ItemOutcome::Paused {
+                title: media.title,
+                task_id,
+            })
+        }
+        Err(error) => {
+            reporter.finish_failure();
+            Err(error)
+        }
+    }
+}
+
 /// 下载期间把 Ctrl+C 映射成 `DownloadControl::pause()`：
 /// - 第一次：请求暂停，等 engine 快速上抛 Paused（进度已由 sink 落库）；
 /// - 第二次：直接 exit(130)，不再等待。
@@ -614,7 +687,27 @@ async fn download_with_pause(
     callback: driver::ProgressCallback,
     signals: &mut mpsc::UnboundedReceiver<()>,
 ) -> Result<PathBuf, contract::Error> {
-    let download = driver.download(media, out_dir, Some(callback));
+    download_with_pause_stem(driver, media, out_dir, None, callback, signals).await
+}
+
+async fn download_with_pause_stem(
+    driver: &Driver,
+    media: &ResolvedMedia,
+    out_dir: Option<&Path>,
+    final_stem: Option<&str>,
+    callback: driver::ProgressCallback,
+    signals: &mut mpsc::UnboundedReceiver<()>,
+) -> Result<PathBuf, contract::Error> {
+    let download = async {
+        match final_stem {
+            Some(stem) => {
+                driver
+                    .download_with_stem(media, out_dir, stem, Some(callback))
+                    .await
+            }
+            None => driver.download(media, out_dir, Some(callback)).await,
+        }
+    };
     tokio::pin!(download);
     let mut presses = 0u32;
     loop {
@@ -801,8 +894,7 @@ async fn tasks_clean(
         return Ok(());
     }
 
-    let mut deleted = 0usize;
-    for (task_id, completed_table) in &plan.targets {
+    for (deleted, (task_id, completed_table)) in plan.targets.iter().enumerate() {
         driver
             .delete_task(task_id, *completed_table)
             .map_err(|error| {
@@ -811,7 +903,6 @@ async fn tasks_clean(
                     format!("删除任务 {task_id} 失败（已删除 {deleted} 条）: {error}"),
                 )
             })?;
-        deleted += 1;
     }
     for warning in driver.take_store_errors() {
         eprintln!("警告（任务库写入）: {warning}");
@@ -884,7 +975,7 @@ async fn tasks_retry(
 
     let mode = ProgressMode::detect(settings.quiet, settings.json);
     let mut signals = spawn_sigint_listener();
-    let outcome = run_one(&driver, settings, dir, &input, mode, &mut signals).await;
+    let outcome = run_retry_task(&driver, settings, dir, &task, mode, &mut signals).await;
     let mut failed = false;
     let mut json_value: Option<Value> = None;
     match outcome {

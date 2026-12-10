@@ -45,6 +45,12 @@ pub(crate) async fn download<A: resolver::BiliApi>(
     if media.files.is_empty() {
         return Err(Error::fatal(0, "解析结果没有可下载文件"));
     }
+    if media.is_preview && !media.preview_allowed {
+        return Err(Error::fatal(
+            0,
+            "当前登录态仅可获取试看片段（需大会员或充电权限），已阻止下载以免误当完整版；如确需下载试看请开启「允许下载试看」",
+        ));
+    }
     let identity: TaskIdentity = media.identity.clone();
     let task_id = store::hash_id(&identity);
     let dir = out_dir
@@ -53,7 +59,8 @@ pub(crate) async fn download<A: resolver::BiliApi>(
     std::fs::create_dir_all(&dir)
         .map_err(|e| Error::fatal(0, format!("创建输出目录失败 {}: {e}", dir.display())))?;
 
-    let mut seed = prepare_task(driver, &task_id, media, &dir)?;
+    let mut seed = prepare_task(driver, &task_id, media, &dir, final_stem)?;
+    let task_ctrl_guard = driver.register_task_control(&task_id);
     let emitter = Arc::new(Emitter::new(task_id.clone(), on_event));
     let captured = Arc::new(Mutex::new(seed.clone()));
     let sink: Arc<dyn ProgressSink> = Arc::new(Sink {
@@ -63,6 +70,7 @@ pub(crate) async fn download<A: resolver::BiliApi>(
     });
 
     let mut current = media.clone();
+    let mut active_identity = identity;
     let mut attempt = 0u32;
     // 本轮是否已尝试过自动刷新（认证失败只刷新一次，避免死循环）。
     let mut refreshed = false;
@@ -74,14 +82,26 @@ pub(crate) async fn download<A: resolver::BiliApi>(
                 attempt += 1;
                 emitter.re_resolve(attempt, &error.message);
                 seed = latest_seed(&captured, seed);
-                current = re_resolve_with_auth_retry(driver, &identity, &mut refreshed).await?;
+                current =
+                    re_resolve_with_auth_retry(driver, &active_identity, &mut refreshed).await?;
+                reconcile_rendition(
+                    driver,
+                    &task_id,
+                    &dir,
+                    &mut active_identity,
+                    &current,
+                    &mut seed,
+                    &captured,
+                    final_stem,
+                )?;
                 continue;
             }
             Err(error) => return Err(exhausted(error, attempt, driver)),
         };
 
-        // 2) engine 下载（暂停/取消原样透传；ReResolve 走重新取流）。
-        let mut request = DownloadRequest::new(task_id.clone(), targets);
+        // 2) engine 下载（暂停/取消原样透传；ReResolve 走重新取流；注入单任务子控制句柄）。
+        let mut request = DownloadRequest::new(task_id.clone(), targets)
+            .with_control(task_ctrl_guard.control().clone());
         if let Some(snapshot) = &seed {
             request = request.with_seed_snapshot(snapshot);
         }
@@ -96,7 +116,18 @@ pub(crate) async fn download<A: resolver::BiliApi>(
                 attempt += 1;
                 emitter.re_resolve(attempt, &error.message);
                 seed = latest_seed(&captured, seed);
-                current = re_resolve_with_auth_retry(driver, &identity, &mut refreshed).await?;
+                current =
+                    re_resolve_with_auth_retry(driver, &active_identity, &mut refreshed).await?;
+                reconcile_rendition(
+                    driver,
+                    &task_id,
+                    &dir,
+                    &mut active_identity,
+                    &current,
+                    &mut seed,
+                    &captured,
+                    final_stem,
+                )?;
                 continue;
             }
             Err(error) => {
@@ -105,11 +136,15 @@ pub(crate) async fn download<A: resolver::BiliApi>(
             }
         }
 
-        // 3) 合并 + 交付 + store 收尾。
+        // 3) 合并 + 交付 + store 收尾（交付成品路径同步落库，重启不丢）。
         let spec = build_mux_spec(&current, &dir, &task_id, final_stem);
         match run_mux(driver, spec, emitter.clone()).await {
             Ok(path) => {
-                driver.store.complete_task(&task_id, now_unix_i64())?;
+                driver.store.complete_task_with_path(
+                    &task_id,
+                    now_unix_i64(),
+                    Some(path.clone()),
+                )?;
                 emitter.completed();
                 return Ok(path);
             }
@@ -117,7 +152,18 @@ pub(crate) async fn download<A: resolver::BiliApi>(
                 attempt += 1;
                 emitter.re_resolve(attempt, &error.message);
                 seed = latest_seed(&captured, seed);
-                current = re_resolve_with_auth_retry(driver, &identity, &mut refreshed).await?;
+                current =
+                    re_resolve_with_auth_retry(driver, &active_identity, &mut refreshed).await?;
+                reconcile_rendition(
+                    driver,
+                    &task_id,
+                    &dir,
+                    &mut active_identity,
+                    &current,
+                    &mut seed,
+                    &captured,
+                    final_stem,
+                )?;
                 continue;
             }
             Err(error) => {
@@ -185,41 +231,186 @@ fn latest_seed(
         .or(fallback)
 }
 
-/// 建任务 / 续传 / 重下三态。
+/// 构造新的 StoredTask 记录（统一填充封面、交付目录、自定义主干、发布时间）。
+fn build_stored_task(
+    task_id: &str,
+    media: &ResolvedMedia,
+    dir: &Path,
+    final_stem: Option<&str>,
+) -> StoredTask {
+    let mut task = StoredTask::new(
+        task_id,
+        media.identity.clone(),
+        media.title.clone(),
+        now_unix_i64(),
+    );
+    task.owner = media.owner.clone();
+    task.delivery_dir = Some(dir.to_path_buf());
+    task.cover = media.cover_url.clone();
+    task.final_stem = final_stem
+        .map(str::trim)
+        .filter(|stem| !stem.is_empty())
+        .map(str::to_owned);
+    task.pubdate = media.pubdate;
+    task
+}
+
+/// 建任务 / 续传 / 重下三态 + 跨画质防混流守卫。
 ///
-/// dir 是本次下载的交付/临时目录：仅**建新任务**时持久化到 delivery_dir，
-/// 批量分层（out_dir/列表标题/owner）的任务 retry 才能回到同一目录续传；
-/// 续传分支沿用旧记录（旧行没有该字段时 None，由 CLI 用 -o 兜底）。
+/// 当库内已有未完成记录、但本次请求的 `(qn, codecid, audio_id)` 与旧记录不同时
+/// （例如用户暂停 1080P AVC 后改选 4K AV1），必须清空失配角色的临时文件与
+/// `chunk_offsets`，绝不能把新流字节拼接到旧 `.m4s/.m4a` 里。
 fn prepare_task<A: resolver::BiliApi>(
     driver: &Driver<A>,
     task_id: &str,
     media: &ResolvedMedia,
     dir: &Path,
+    final_stem: Option<&str>,
 ) -> Result<Option<ProgressSnapshot>> {
     match driver.store.get_task(task_id)? {
         None => {
-            let mut task = StoredTask::new(
-                task_id,
-                media.identity.clone(),
-                media.title.clone(),
-                now_unix_i64(),
-            );
-            task.owner = media.owner.clone();
-            task.delivery_dir = Some(dir.to_path_buf());
+            let task = build_stored_task(task_id, media, dir, final_stem);
             driver.store.add_task(&task)?;
             Ok(None)
         }
-        Some(task) => {
+        Some(mut task) => {
             // 只有真正落库为"已完成"（completed_time 有值 = 已移入 completed 表）
             // 才重下。**下载完成但合并未完成的中间态**（engine 快照可能已报
             // Completed，但任务仍在下表）必须走续传，否则 recreate 找不到
             // completed 行直接 Fatal（端到端实测踩到）。
             if task.completed_time.is_some() {
-                driver.store.recreate_task(task_id)?;
+                let fresh = build_stored_task(task_id, media, dir, final_stem);
+                driver.store.recreate_task_with(&fresh)?;
                 return Ok(None);
             }
-            // 进行中/暂停/失败/待合并：用旧快照做续传种子（engine 负责 clamp/文件消失清零）。
+            let video_changed = task.identity.qn != media.identity.qn
+                || task.identity.codecid != media.identity.codecid;
+            let audio_changed = task.identity.audio_id != media.identity.audio_id;
+            if video_changed || audio_changed {
+                let old_dir = task.delivery_dir.as_deref().unwrap_or(dir);
+                cleanup_role_temps(old_dir, task_id, video_changed, audio_changed);
+                if old_dir != dir {
+                    cleanup_role_temps(dir, task_id, video_changed, audio_changed);
+                }
+                if video_changed {
+                    clear_role_offsets(&mut task.snapshot, "video:");
+                }
+                if audio_changed {
+                    clear_role_offsets(&mut task.snapshot, "audio:");
+                }
+                task.identity = media.identity.clone();
+                task.title = media.title.clone();
+                task.owner = media.owner.clone();
+                task.delivery_dir = Some(dir.to_path_buf());
+                task.cover = media.cover_url.clone().or(task.cover);
+                if let Some(stem) = final_stem.map(str::trim).filter(|s| !s.is_empty()) {
+                    task.final_stem = Some(stem.to_owned());
+                }
+                task.pubdate = media.pubdate.or(task.pubdate);
+                task.snapshot.total_bytes = None;
+                task.snapshot.downloaded_bytes = 0;
+                task.snapshot.speed_bps = None;
+                driver.store.replace_task(&task)?;
+                return Ok(if task.snapshot.chunk_offsets.is_empty() {
+                    None
+                } else {
+                    Some(task.snapshot)
+                });
+            }
+            // 同流规格续传：用旧快照做续传种子（engine 负责 clamp/文件消失清零）。
             Ok(Some(task.snapshot))
+        }
+    }
+}
+
+/// ReResolve 后检查流规格是否发生漂移（如会员过期降档）：
+/// 失配角色的临时文件与偏移立即清空，防止不同码流拼接损坏。
+#[allow(clippy::too_many_arguments)]
+fn reconcile_rendition<A: resolver::BiliApi>(
+    driver: &Driver<A>,
+    task_id: &str,
+    dir: &Path,
+    active_identity: &mut TaskIdentity,
+    current: &ResolvedMedia,
+    seed: &mut Option<ProgressSnapshot>,
+    captured: &Arc<Mutex<Option<ProgressSnapshot>>>,
+    final_stem: Option<&str>,
+) -> Result<()> {
+    let video_changed = active_identity.qn != current.identity.qn
+        || active_identity.codecid != current.identity.codecid;
+    let audio_changed = active_identity.audio_id != current.identity.audio_id;
+    if !video_changed && !audio_changed {
+        return Ok(());
+    }
+    cleanup_role_temps(dir, task_id, video_changed, audio_changed);
+    if let Some(snapshot) = seed.as_mut() {
+        if video_changed {
+            clear_role_offsets(snapshot, "video:");
+        }
+        if audio_changed {
+            clear_role_offsets(snapshot, "audio:");
+        }
+        snapshot.total_bytes = None;
+        snapshot.downloaded_bytes = 0;
+        snapshot.speed_bps = None;
+    }
+    if let Ok(mut guard) = captured.lock() {
+        *guard = seed.clone();
+    }
+    *active_identity = current.identity.clone();
+    let mut updated = build_stored_task(task_id, current, dir, final_stem);
+    if let Some(snapshot) = seed.clone() {
+        updated.snapshot = snapshot;
+    }
+    driver.store.replace_task(&updated)?;
+    Ok(())
+}
+
+/// 清空快照里指定角色的 chunk_offsets（前缀 `"video:"` / `"audio:"`）。
+fn clear_role_offsets(snapshot: &mut ProgressSnapshot, prefix: &str) {
+    snapshot
+        .chunk_offsets
+        .retain(|key, _| !key.starts_with(prefix));
+}
+
+/// 清理指定任务的单个或全部临时文件（尽力而为，忽略不存在或 IO 错误）。
+fn cleanup_role_temps(dir: &Path, task_id: &str, video: bool, audio: bool) {
+    let mut prefixes = Vec::new();
+    if video {
+        prefixes.push(format!("video_{task_id}."));
+    }
+    if audio {
+        prefixes.push(format!("audio_{task_id}."));
+    }
+    if video || audio {
+        prefixes.push(format!("output_{task_id}."));
+        prefixes.push(format!("remux_{task_id}."));
+    }
+    remove_prefixed_files(dir, &prefixes);
+}
+
+/// 清理未完成任务在磁盘上残留的全部临时文件（video_/audio_/output_/remux_）。
+pub(crate) fn cleanup_task_temp_files(dir: &Path, task_id: &str) {
+    let prefixes = [
+        format!("video_{task_id}."),
+        format!("audio_{task_id}."),
+        format!("output_{task_id}."),
+        format!("remux_{task_id}."),
+    ];
+    remove_prefixed_files(dir, &prefixes);
+}
+
+fn remove_prefixed_files(dir: &Path, prefixes: &[String]) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -289,6 +480,7 @@ fn build_mux_spec(
         },
         duration: media.duration.map(|seconds| seconds as f64),
         audio_only: !media.files.iter().any(|spec| spec.role == FileRole::Video),
+        video_only: !media.files.iter().any(|spec| spec.role == FileRole::Audio),
     }
 }
 

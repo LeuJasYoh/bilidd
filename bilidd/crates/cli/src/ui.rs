@@ -195,7 +195,7 @@ pub fn print_tasks(heading: &str, tasks: &[StoredTask]) {
         println!("  （无）");
         return;
     }
-    println!("  {:<10} {:<6} {:>7}  {}", "任务", "状态", "进度", "标题");
+    println!("  {:<10} {:<6} {:>7}  标题", "任务", "状态", "进度");
     for task in tasks {
         let percent = match task.snapshot.total_bytes {
             Some(total) if total > 0 => format!(
@@ -483,8 +483,8 @@ pub fn print_media_list(list: &MediaList) {
         println!("  （列表为空）");
     } else {
         println!(
-            "  {:>4}  {:<8} {:>8}  {:<40}  {:<14}  {}",
-            "#", "类型", "时长", "标题", "UP主", "BV/ep"
+            "  {:>4}  {:<8} {:>8}  {:<40}  {:<14}  BV/ep",
+            "#", "类型", "时长", "标题", "UP主"
         );
         for (index, item) in list.items.iter().take(LIST_PREVIEW_LIMIT).enumerate() {
             println!(
@@ -929,6 +929,7 @@ mod tests {
             aid: Some(1),
             ep_id: None,
             season_id: None,
+            page: None,
             title: "标题".into(),
             owner: String::new(),
             duration: Some(60),

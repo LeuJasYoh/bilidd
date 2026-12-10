@@ -104,7 +104,11 @@ pub(crate) fn choose_container(media: &ResolvedMedia) -> String {
         }
     }
     if vcodecs.is_empty() {
-        return "m4a".to_owned();
+        return if aexts.contains(&"flac") {
+            "flac".to_owned()
+        } else {
+            "m4a".to_owned()
+        };
     }
     // vext 传"源容器族"：B站 DASH 视频分轨本质是 fMP4（下载临时名用 .m4s，
     // 但容器兼容判断按 mp4 族算）。
@@ -133,6 +137,7 @@ mod tests {
             owner: "UP".into(),
             cover_url: None,
             duration: Some(60),
+            pubdate: None,
             files: vec![
                 FileSpec {
                     role: FileRole::Video,
@@ -158,6 +163,12 @@ mod tests {
                 },
             ],
             is_drm: false,
+            is_preview: false,
+            preview_allowed: false,
+            available_qns: vec![80],
+            available_codecs: vec![7],
+            available_audios: vec![30280],
+            pages: vec![],
         }
     }
 

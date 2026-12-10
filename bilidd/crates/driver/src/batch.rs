@@ -287,10 +287,9 @@ impl BatchReport {
 
     /// 失败项迭代器。
     pub fn failed_items(&self) -> impl Iterator<Item = &BatchItemReport> {
-        self.items.iter().filter(|item| match item.outcome {
-            BatchOutcome::Failed { .. } => true,
-            _ => false,
-        })
+        self.items
+            .iter()
+            .filter(|item| matches!(item.outcome, BatchOutcome::Failed { .. }))
     }
 }
 
@@ -573,13 +572,21 @@ pub(crate) async fn download_many<A: BiliApi>(
 /// 单内容解析只取首集），因此 Bangumi 只有 season_id 时也给出 `ss{id}`。
 fn list_item_input(item: &ListItem) -> Option<String> {
     match item.kind {
-        ListItemKind::Video => item
-            .bvid
-            .as_deref()
-            .map(str::trim)
-            .filter(|bvid| !bvid.is_empty())
-            .map(str::to_owned)
-            .or_else(|| item.aid.map(|aid| format!("av{aid}"))),
+        ListItemKind::Video => {
+            let base = item
+                .bvid
+                .as_deref()
+                .map(str::trim)
+                .filter(|bvid| !bvid.is_empty())
+                .map(str::to_owned)
+                .or_else(|| item.aid.map(|aid| format!("av{aid}")))?;
+            match item.page {
+                Some(page) if page > 0 => {
+                    Some(format!("https://www.bilibili.com/video/{base}?p={page}"))
+                }
+                _ => Some(base),
+            }
+        }
         ListItemKind::Bangumi => item
             .ep_id
             .map(|ep_id| format!("ep{ep_id}"))
@@ -588,14 +595,20 @@ fn list_item_input(item: &ListItem) -> Option<String> {
     }
 }
 
-/// 批内去重键（bvid 不区分大小写优先，其次 aid/ep/season）。
+/// 批内去重键（bvid 不区分大小写优先，多P 带 `:p{page}` 区分分P；其次 aid/ep/season）。
 fn item_dedup_key(item: &ListItem) -> Option<String> {
     match item.kind {
-        ListItemKind::Video => item
-            .bvid
-            .as_deref()
-            .map(|bvid| format!("bvid:{}", bvid.trim().to_ascii_lowercase()))
-            .or_else(|| item.aid.map(|aid| format!("aid:{aid}"))),
+        ListItemKind::Video => {
+            let base = item
+                .bvid
+                .as_deref()
+                .map(|bvid| format!("bvid:{}", bvid.trim().to_ascii_lowercase()))
+                .or_else(|| item.aid.map(|aid| format!("aid:{aid}")))?;
+            match item.page {
+                Some(page) if page > 0 => Some(format!("{base}:p{page}")),
+                _ => Some(base),
+            }
+        }
         ListItemKind::Bangumi => item
             .ep_id
             .map(|ep_id| format!("ep:{ep_id}"))
@@ -829,9 +842,7 @@ impl EventHub {
 
     /// 生成单条目进度回调（无批量回调时不产生任何包装）。
     fn progress_callback(self: &Arc<Self>, item: &BatchItemRef) -> Option<ProgressCallback> {
-        if self.callback.is_none() {
-            return None;
-        }
+        self.callback.as_ref()?;
         let hub = Arc::clone(self);
         let item = item.clone();
         Some(Arc::new(move |event: &ProgressEvent| {
@@ -882,6 +893,7 @@ mod tests {
             aid,
             ep_id: None,
             season_id: None,
+            page: None,
             title: "标题".into(),
             owner: String::new(),
             duration: Some(60),
@@ -897,6 +909,7 @@ mod tests {
             aid: None,
             ep_id,
             season_id,
+            page: None,
             title: "番剧".into(),
             owner: String::new(),
             duration: Some(1440),
@@ -976,6 +989,7 @@ mod tests {
             audio_id: Some(30280),
             prefer_hires: false,
             prefer_dolby: false,
+            ..Default::default()
         };
         let options = BatchOptions::default().with_preference(pref);
         let out = options.pref.as_ref().expect("with_preference 应置 Some");

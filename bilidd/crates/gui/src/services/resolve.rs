@@ -13,6 +13,7 @@ pub async fn resolve_preview(state: &AppState, input: &str) -> CmdResult<Resolve
     }
     let core = state.core()?;
     let media = core.resolve(input).await?;
+    state.runtime.remember_preview(input, &media);
     Ok(mapping::preview_from_resolved(input, &media))
 }
 

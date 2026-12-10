@@ -483,12 +483,10 @@ fn parse_set_cookies(resp: &ureq::Response) -> Vec<(String, String)> {
         .collect()
 }
 
+type RawReply = (u16, String, Vec<(String, String)>);
+
 /// 不计入 MAX_REQ 的裸 GET（扫码轮询是B站预期的正常高频行为）。
-fn raw_get(
-    c: &Ctx,
-    url: &str,
-    cookie: Option<&str>,
-) -> Option<(u16, String, Vec<(String, String)>)> {
+fn raw_get(c: &Ctx, url: &str, cookie: Option<&str>) -> Option<RawReply> {
     let mut req = c.agent.get(url).set("Referer", REFERER);
     if let Some(ck) = cookie {
         req = req.set("Cookie", ck);
@@ -517,7 +515,7 @@ fn raw_post_form(
     url: &str,
     cookie: Option<&str>,
     form: &[(&str, String)],
-) -> Option<(u16, String, Vec<(String, String)>)> {
+) -> Option<RawReply> {
     let mut req = c.agent.post(url).set("Referer", REFERER);
     if let Some(ck) = cookie {
         req = req.set("Cookie", ck);
@@ -1313,26 +1311,23 @@ fn cmd_corr(c: &mut Ctx) {
     // 2. correspond 页面
     let path = correspond_path(ts);
     let curl = format!("https://www.bilibili.com/correspond/1/{path}");
-    match raw_get(c, &curl, Some(&ck)) {
-        Some((status, html, _)) => {
-            println!("correspond status={status} len={}", html.len());
-            let marker = "id=\"1-name\"";
-            match html.find(marker) {
-                Some(pos) => {
-                    let s = pos.saturating_sub(80);
-                    let e = (pos + 200).min(html.len());
-                    println!("找到 marker，片段: {:?}", &html[s..e]);
-                }
-                None => {
-                    let head = &html[..html.len().min(600)];
-                    println!("无 marker，页面头部: {:?}", head);
-                }
+    if let Some((status, html, _)) = raw_get(c, &curl, Some(&ck)) {
+        println!("correspond status={status} len={}", html.len());
+        let marker = "id=\"1-name\"";
+        match html.find(marker) {
+            Some(pos) => {
+                let s = pos.saturating_sub(80);
+                let e = (pos + 200).min(html.len());
+                println!("找到 marker，片段: {:?}", &html[s..e]);
             }
-            if let Some(csrf) = extract_1name(&html) {
-                println!("提取 refresh_csrf 成功: {}", mask(&csrf));
+            None => {
+                let head = &html[..html.len().min(600)];
+                println!("无 marker，页面头部: {:?}", head);
             }
         }
-        None => {}
+        if let Some(csrf) = extract_1name(&html) {
+            println!("提取 refresh_csrf 成功: {}", mask(&csrf));
+        }
     }
 }
 

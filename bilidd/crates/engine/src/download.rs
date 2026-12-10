@@ -155,6 +155,8 @@ pub struct DownloadRequest {
     pub seed_offsets: BTreeMap<String, u64>,
     /// seq 起点：进程重启后从 store 快照 seq 接续（0 = 进程内自增）。
     pub seq_start: u64,
+    /// 可选任务级控制句柄（通常由 engine.control().child() 派生；None 用引擎全局控制）。
+    pub control: Option<DownloadControl>,
 }
 
 impl DownloadRequest {
@@ -165,7 +167,14 @@ impl DownloadRequest {
             files,
             seed_offsets: BTreeMap::new(),
             seq_start: 0,
+            control: None,
         }
+    }
+
+    /// 注入任务级控制句柄（单任务暂停/取消不影响其它并发任务）。
+    pub fn with_control(mut self, control: DownloadControl) -> Self {
+        self.control = Some(control);
+        self
     }
 
     /// 注入续传 offset 表。
@@ -236,6 +245,7 @@ struct RunState {
     /// M2：持续低速检测器（每个文件开始时重置；注入毫秒时钟可离线测试）。
     low_speed: LowSpeedDetector,
     start: Instant,
+    control: DownloadControl,
     ticket: GenerationToken,
 }
 
@@ -393,6 +403,7 @@ impl Engine {
     ) -> Result<DownloadReport> {
         let sink: Arc<dyn ProgressSink> = sink.unwrap_or_else(|| Arc::new(NoopSink));
         let counter = self.seq_counter(&req.task_id, req.seq_start);
+        let control = req.control.clone().unwrap_or_else(|| self.control.clone());
         let mut st = RunState {
             offsets: OffsetTable::from_map(req.seed_offsets.clone()),
             plans: PlanSet::new(),
@@ -401,7 +412,8 @@ impl Engine {
             sizer: ChunkSizer::new(self.chunk_size_config()),
             low_speed: LowSpeedDetector::new(self.low_speed_config()),
             start: Instant::now(),
-            ticket: self.control.ticket(),
+            ticket: control.ticket(),
+            control,
         };
         // 初始快照：让界面/store 立刻看到续传种子位置。
         st.emit(TaskStatus::Downloading);
@@ -437,9 +449,9 @@ impl Engine {
                     TaskStatus::Failed
                 };
                 st.emit(status);
-                // 不变量⑤：失败 bump generation，使任何在飞块任务自我丢弃。
+                // 不变量⑤：失败 bump 本任务 generation，使本任务在飞块任务自我丢弃（不误伤其它并发任务）。
                 if !control::is_paused(&e) && !control::is_cancelled(&e) {
-                    self.control.bump_generation();
+                    st.control.bump_generation();
                 }
                 Err(e)
             }
@@ -485,8 +497,8 @@ impl Engine {
     /// 后择机重跑；不一味挂起等待，避免 CLI/队列层把暂停当成"卡住"。
     /// （需要挂起等待的调用方可用 control().wait_until_running()。）
     fn wait_running(&self, st: &RunState) -> Result<()> {
-        self.control.check()?;
-        if self.control.is_stale(&st.ticket) {
+        st.control.check()?;
+        if st.control.is_stale(&st.ticket) {
             return Err(control::stale_error());
         }
         Ok(())
@@ -525,6 +537,7 @@ impl Engine {
                 .read(true)
                 .write(true)
                 .create(true)
+                .truncate(false)
                 .open(&target.path)
         })?;
 
@@ -569,7 +582,7 @@ impl Engine {
                     if task_retries >= self.config.max_task_retries {
                         return Err(e);
                     }
-                    self.control
+                    st.control
                         .sleep_interruptible(backoff::task_backoff(
                             task_retries,
                             self.config.task_backoff_base,
@@ -618,8 +631,9 @@ impl Engine {
                 let req_end = req_start + req_len - 1;
 
                 // 令牌桶：按本次请求字节预扣，让限速作用在网络请求粒度。
-                // halt（暂停/取消）会让等待立即让出。
-                self.bucket.consume(req_len).await;
+                // halt（全局或本任务暂停/取消）会让等待立即让出。
+                let task_halt = st.control.halt_flag();
+                self.bucket.consume_with_halt(req_len, &task_halt).await;
                 self.wait_running(st)?;
 
                 let before = written;
@@ -630,8 +644,8 @@ impl Engine {
 
                 // 不变量⑤：await 前后都可能被暂停/取消/失效——过期响应绝不写盘。
                 // 先判暂停/取消（语义更具体），再判 generation 过期。
-                self.control.check()?;
-                if self.control.is_stale(&st.ticket) {
+                st.control.check()?;
+                if st.control.is_stale(&st.ticket) {
                     return Err(control::stale_error());
                 }
                 // 传输错误与"响应体截断"（classify 也返回 RetryBlock）统一走
@@ -723,7 +737,7 @@ impl Engine {
                             return Err(e);
                         }
                         // 1/2/4/8s（base 可配），暂停/取消可立即打断。
-                        self.control
+                        st.control
                             .sleep_interruptible(backoff::block_backoff(
                                 billed - 1,
                                 self.config.block_backoff_base,
@@ -743,6 +757,7 @@ impl Engine {
     ///
     /// M2：seek+write 作为一个可安全重放的整体套文件访问重试（部分写入后
     /// 重新 seek 到同偏移重写同样字节，不产生错位/重复）；flush 同样套重试。
+    #[allow(clippy::too_many_arguments)]
     fn write_payload(
         &self,
         st: &mut RunState,
@@ -1156,7 +1171,7 @@ mod tests {
                         end: Some(req.end),
                         total: Some(payload.len() as u64),
                     }),
-                    content_length: Some((req.end - req.start + 1) as u64),
+                    content_length: Some(req.end - req.start + 1),
                     body: vec![0u8; 10],
                 });
             }

@@ -68,7 +68,7 @@ pub fn get_compatible_ext(
     aexts: &[&str],
     preferences: Option<&[&str]>,
 ) -> String {
-    let allow_mkv = preferences.map_or(true, |p| p.contains(&"mkv"));
+    let allow_mkv = preferences.is_none_or(|p| p.contains(&"mkv"));
 
     // 规则 1：多路同类型流只有 mkv 装得下。
     if allow_mkv && vcodecs.len().max(acodecs.len()) > 1 {
@@ -94,7 +94,7 @@ pub fn get_compatible_ext(
         if vcodec.is_none() && acodec.is_none() {
             continue;
         }
-        let fits = |c: &Option<String>| c.as_deref().map_or(true, |c| set.contains(&c));
+        let fits = |c: &Option<String>| c.as_deref().is_none_or(|c| set.contains(&c));
         if fits(&vcodec) && fits(&acodec) {
             return ext.to_string();
         }

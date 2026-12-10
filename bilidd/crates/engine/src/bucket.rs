@@ -170,7 +170,20 @@ impl TokenBucket {
     /// 预约在加锁时一次性记账：并发调用方按先来后到各自承担自己的欠账，
     /// 总吞吐不会超过 rate。
     pub async fn consume(&self, amount: u64) {
-        if amount == 0 || self.halt.load(Ordering::Relaxed) {
+        self.consume_inner(amount, None).await;
+    }
+
+    /// 带额外单任务中断标志的预约等待（子任务暂停/取消时仅打断本任务等待，不中断兄弟任务）。
+    pub async fn consume_with_halt(&self, amount: u64, extra_halt: &AtomicBool) {
+        self.consume_inner(amount, Some(extra_halt)).await;
+    }
+
+    async fn consume_inner(&self, amount: u64, extra_halt: Option<&AtomicBool>) {
+        let is_halted = || {
+            self.halt.load(Ordering::Relaxed)
+                || extra_halt.is_some_and(|flag| flag.load(Ordering::Relaxed))
+        };
+        if amount == 0 || is_halted() {
             return;
         }
         // 1) 预约：先按经过时间补令牌，再把本次字节记入欠账。
@@ -190,7 +203,7 @@ impl TokenBucket {
         //    其他并发预约会把余额推负，本调用方随之继续等（仍严格不超 rate）。
         let mut remaining = wait;
         while !remaining.is_zero() {
-            if self.halt.load(Ordering::Relaxed) {
+            if is_halted() {
                 // 预约了但没发请求：退款，否则暂停/取消会让恢复后的首块多等
                 // 一份已放弃的欠账（4MiB@512KiB/s ≈ 多 7s，低速时更明显）。
                 self.refund(amount);

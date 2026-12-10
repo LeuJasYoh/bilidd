@@ -47,6 +47,14 @@ pub trait Backend: Send + Sync {
     /// 只覆盖本次解析的选流偏好，不改动 Driver 构造时的配置；不手选时命令层
     /// 仍走 [`Backend::resolve`]。
     async fn resolve_with(&self, input: &str, pref: StreamPreference) -> Result<ResolvedMedia>;
+    /// 按持久化任务身份重新解析（保留原分P cid 及画质/编码/音质偏好）。
+    async fn resolve_for_identity(&self, identity: &TaskIdentity) -> Result<ResolvedMedia> {
+        let input = crate::mapping::identity_input(identity).ok_or_else(|| {
+            contract::Error::fatal(0, "任务身份缺少 BV/av/ep/ss 号，需重新粘贴链接下载")
+        })?;
+        let pref = driver::preference_from_identity(identity);
+        self.resolve_with(&input, pref).await
+    }
     /// 列表解析（收藏夹/合集/系列/空间/稍后再看/合集列表）。
     async fn resolve_list(&self, input: &str) -> Result<MediaList>;
 
@@ -82,6 +90,20 @@ pub trait Backend: Send + Sync {
     fn resume(&self) -> bool;
     /// 取消全部（终态）。
     fn cancel(&self) -> bool;
+    /// 暂停单个运行中任务（默认回退全局；生产 DriverBackend 使用单任务子句柄）。
+    fn pause_task(&self, _task_id: &str) -> bool {
+        self.pause()
+    }
+    /// 恢复单个运行中任务。
+    fn resume_task(&self, _task_id: &str) -> bool {
+        self.resume()
+    }
+    /// 取消单个运行中任务。
+    fn cancel_task(&self, _task_id: &str) -> bool {
+        self.cancel()
+    }
+    /// 运行中热调全局下载限速（字节/秒；0 = 不限）。
+    fn set_rate_limit(&self, _rate_bps: f64) {}
 
     // ---------- 任务库 ----------
     /// 任务列表（completed=false 为进行中表）。
@@ -178,6 +200,10 @@ impl Backend for DriverBackend {
         self.driver.resolve_with(input, pref).await
     }
 
+    async fn resolve_for_identity(&self, identity: &TaskIdentity) -> Result<ResolvedMedia> {
+        self.driver.resolve_for_identity(identity).await
+    }
+
     async fn resolve_list(&self, input: &str) -> Result<MediaList> {
         self.driver.resolve_list(input).await
     }
@@ -253,6 +279,22 @@ impl Backend for DriverBackend {
 
     fn cancel(&self) -> bool {
         self.driver.control().cancel()
+    }
+
+    fn pause_task(&self, task_id: &str) -> bool {
+        self.driver.pause_task(task_id)
+    }
+
+    fn resume_task(&self, task_id: &str) -> bool {
+        self.driver.resume_task(task_id)
+    }
+
+    fn cancel_task(&self, task_id: &str) -> bool {
+        self.driver.cancel_task(task_id)
+    }
+
+    fn set_rate_limit(&self, rate_bps: f64) {
+        self.driver.set_rate_limit(rate_bps);
     }
 
     fn list_tasks(&self, completed: bool, limit: Option<usize>) -> Result<Vec<StoredTask>> {

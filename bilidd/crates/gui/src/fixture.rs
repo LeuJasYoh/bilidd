@@ -775,6 +775,7 @@ pub fn fixture_media() -> ResolvedMedia {
         owner: "夹具UP".into(),
         cover_url: Some("https://example.invalid/cover.jpg".into()),
         duration: Some(600),
+        pubdate: None,
         files: vec![
             FileSpec {
                 role: FileRole::Video,
@@ -800,6 +801,12 @@ pub fn fixture_media() -> ResolvedMedia {
             },
         ],
         is_drm: false,
+        is_preview: false,
+        preview_allowed: false,
+        available_qns: vec![80],
+        available_codecs: vec![7],
+        available_audios: vec![30280],
+        pages: vec![],
     }
 }
 
@@ -815,6 +822,7 @@ pub fn fixture_list() -> MediaList {
                 aid: Some(90_001),
                 ep_id: None,
                 season_id: None,
+                page: None,
                 title: "夹具视频一".into(),
                 owner: "夹具UP一".into(),
                 duration: Some(600),
@@ -827,6 +835,7 @@ pub fn fixture_list() -> MediaList {
                 aid: None,
                 ep_id: Some(100),
                 season_id: Some(9),
+                page: None,
                 title: "夹具番剧一".into(),
                 owner: "夹具出品".into(),
                 duration: Some(1440),
@@ -839,6 +848,7 @@ pub fn fixture_list() -> MediaList {
                 aid: None,
                 ep_id: None,
                 season_id: None,
+                page: None,
                 title: "夹具缺身份条目".into(),
                 owner: String::new(),
                 duration: None,
@@ -907,7 +917,7 @@ impl FixturePump {
         let total = FIXTURE_TOTAL_BYTES;
         self.downloaded = (self.downloaded + 512 * 1024) % total;
         let task_id = self.tasks[(self.step as usize) % self.tasks.len()].clone();
-        let stage = if self.step % 16 == 0 {
+        let stage = if self.step.is_multiple_of(16) {
             Stage::Completed
         } else {
             Stage::Download
@@ -930,7 +940,7 @@ impl FixturePump {
             None,
         );
 
-        if self.step % 2 == 0 {
+        if self.step.is_multiple_of(2) {
             self.bridge
                 .tasks_changed("finished", Some(&task_id), None, None);
         }
@@ -970,7 +980,7 @@ impl FixturePump {
                 0,
             ),
         );
-        if self.step % 12 == 0 {
+        if self.step.is_multiple_of(12) {
             let item = BatchItemRef {
                 index,
                 title: title.clone(),

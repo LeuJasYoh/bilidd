@@ -99,8 +99,8 @@ mod tests {
         assert_eq!(info.width, info.height, "二维码应为方形");
         assert!(info.width >= QR_TARGET_PX, "渲染尺寸不小于目标边长");
         // 有成片黑模块（不是全白图）。
-        assert!(buffer.iter().any(|value| *value == 0));
-        assert!(buffer.iter().any(|value| *value == 255));
+        assert!(buffer.contains(&0));
+        assert!(buffer.contains(&255));
     }
 
     #[test]

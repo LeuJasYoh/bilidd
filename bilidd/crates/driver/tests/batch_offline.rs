@@ -1258,11 +1258,11 @@ async fn single_item_failures_are_isolated_and_reported() {
         report.items[0].outcome,
         BatchOutcome::Completed { .. }
     ));
-    for index in 1..5 {
+    for (index, item) in report.items.iter().enumerate().take(5).skip(1) {
         assert!(
-            matches!(report.items[index].outcome, BatchOutcome::Failed { .. }),
+            matches!(item.outcome, BatchOutcome::Failed { .. }),
             "第 {index} 项应失败，实际 {}",
-            report.items[index].outcome.tag()
+            item.outcome.tag()
         );
     }
     assert!(matches!(
